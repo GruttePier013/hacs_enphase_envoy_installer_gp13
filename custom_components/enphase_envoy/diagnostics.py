@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import CONF_SERIAL, COORDINATOR, DOMAIN, READER
+from .const import CONF_SERIAL, COORDINATOR, DOMAIN, READER, REALTIME_MONITOR
 from .envoy_reader import EnvoyReader
 
 TO_REDACT = {
@@ -72,10 +72,13 @@ async def async_get_config_entry_diagnostics(
     coordinator: DataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR]
     reader: EnvoyReader = hass.data[DOMAIN][entry.entry_id][READER]
 
+    monitor = hass.data[DOMAIN][entry.entry_id][REALTIME_MONITOR]
+
     diagnostics = async_redact_data(
         {
             "entry": entry.as_dict(),
             "data": coordinator.data,
+            "realtime": monitor.statistics() if monitor else None,
             "endpoints": {
                 endpoint: {
                     "status": getattr(getattr(reader, endpoint), "status_code", None),

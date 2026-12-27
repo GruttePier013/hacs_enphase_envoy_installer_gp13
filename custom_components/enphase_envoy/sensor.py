@@ -25,12 +25,15 @@ from .const import (
     NAME,
     PHASE_SENSORS,
     READER,
+    REALTIME_MONITOR,
+    REALTIME_SENSORS,
     SENSORS,
     get_model_name,
     resolve_hardware_id,
 )
 from .entity import EnvoyValueMixin
 from .helpers import via_device_kw
+from .realtime import RealtimeMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +52,7 @@ async def async_setup_entry(
     name = data[NAME]
     live_entities = data[LIVE_UPDATEABLE_ENTITIES]
     reader = data[READER]
+    monitor = data[REALTIME_MONITOR]
     options = config_entry.options
 
     entities = []
@@ -302,6 +306,21 @@ async def async_setup_entry(
             )
         )
 
+    if monitor:
+        entities.extend(
+            EnvoyRealtimeSensor(
+                monitor,
+                description=description,
+                name=f"{name} {description.name}",
+                device_name=name,
+                device_serial_number=config_entry.unique_id,
+                serial_number=None,
+                coordinator=coordinator,
+                device_host=config_entry.data[CONF_HOST],
+            )
+            for description in REALTIME_SENSORS
+        )
+
     async_add_entities(entities)
 
 
@@ -409,6 +428,41 @@ class EnvoyDpelLastCommandEntity(CoordinatedEnvoyEntity):
                 "limit": command["limit_value_W"],
                 "mode": "Export" if command["export_limit"] else "Production",
                 "slew_rate": command["slew_rate"],
+            }
+        return None
+
+
+class EnvoyRealtimeSensor(CoordinatedEnvoyEntity):
+    """How fast the Envoy sends realtime data; refreshed with every poll."""
+
+    def __init__(self, monitor: RealtimeMonitor, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._monitor = monitor
+
+    @property
+    def available(self) -> bool:
+        """Stay available when polling fails, as the stream is separate."""
+        return True
+
+    @property
+    def native_value(self):
+        """Return the measured interval, or the difference with the option."""
+        if (statistics := self._monitor.statistics()) is None:
+            return None
+        if self.entity_description.key == "realtime_interval_difference":
+            return statistics["difference"]
+        return statistics["message_interval"]
+
+    @property
+    def extra_state_attributes(self):
+        """Return the details, on the sensor with the interval itself."""
+        if self.entity_description.key == "realtime_interval_difference":
+            return None
+        if statistics := self._monitor.statistics():
+            return {
+                key: value
+                for key, value in statistics.items()
+                if key not in ("message_interval", "difference")
             }
         return None
 
