@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import time
 from datetime import datetime, timedelta
 
 import httpx
@@ -45,6 +46,7 @@ from .const import (
     DPEL,
     FULL_DATA_RETRY_SECONDS,
     LIVE_UPDATEABLE_ENTITIES,
+    LIVE_VALUE_SECONDS,
     NAME,
     PLATFORMS,
     READER,
@@ -145,11 +147,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             data["unavailable_values"] = envoy_reader.unavailable_values
 
         dpel.apply_pending(data)
-        if envoy_reader.is_receiving_realtime_data and coordinator.data:
-            # The realtime stream has newer values than a failing endpoint.
-            for key in live_entities.keys() & set(data["unavailable_values"]):
-                data["unavailable_values"].remove(key)
-                data[key] = coordinator.data.get(key)
+        # A poll must not put an older value over the one of the realtime stream.
+        for key, received in live_values.items():
+            if time.monotonic() - received < LIVE_VALUE_SECONDS + throttle_seconds:
+                data[key] = coordinator.data[key]
+                if key in data["unavailable_values"]:
+                    data["unavailable_values"].remove(key)
 
         await envoy_reader._sync_store()
         return data
@@ -166,6 +169,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     live_entities: dict = {}
+    # When the realtime stream last sent a value, by key.
+    live_values: dict[str, float] = {}
+    throttle_seconds = options.get(
+        "realtime_update_throttle", DEFAULT_REALTIME_UPDATE_THROTTLE
+    )
     dpel = DpelCommander(
         hass,
         coordinator,
@@ -234,11 +242,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Finally, start measuring production counters
-    time_between_realtime_updates = timedelta(
-        seconds=options.get(
-            "realtime_update_throttle", DEFAULT_REALTIME_UPDATE_THROTTLE
-        ),
-    )
+    time_between_realtime_updates = timedelta(seconds=throttle_seconds)
 
     @Throttle(time_between_realtime_updates)
     def update_production_meters(streamdata: StreamData):
@@ -301,6 +305,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             new_data["net_consumption"] = total_net_consumption
 
         for key, value in new_data.items():
+            if key in live_entities:
+                live_values[key] = time.monotonic()
             if live_entities.get(key, False) and coordinator.data.get(key) != value:
                 # Update the value in the coordinator
                 coordinator.data[key] = value

@@ -46,6 +46,9 @@ DPEL = "dpel"
 
 DEFAULT_SCAN_INTERVAL = 60  # default in seconds
 DEFAULT_REALTIME_UPDATE_THROTTLE = 10
+# How long a value of the realtime stream is preferred over a polled one, on top
+# of the time between two realtime updates.
+LIVE_VALUE_SECONDS = 15
 DEFAULT_GETDATA_TIMEOUT = 60
 DEFAULT_DPEL_MIN_INTERVAL = 0
 # How often to check if all data can be fetched again, after an authentication
