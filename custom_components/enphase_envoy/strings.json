@@ -56,7 +56,8 @@
           "enable_pcu_comm_check": "Enable powerline communication level sensors (slow)",
           "devstatus_device_data": "Use alternative endpoint 'devstatus' (installer account only) for device sensors",
           "lifetime_production_correction": "Correction of lifetime production value (Wh)",
-          "disabled_endpoints": "[Advanced] Disabled Envoy endpoints"
+          "disabled_endpoints": "[Advanced] Disabled Envoy endpoints",
+          "reuse_connections": "Keep connections to the Envoy open during an update"
         },
         "sections": {
           "metered_options": {
@@ -65,15 +66,18 @@
               "enable_realtime_updates": "Enable realtime updates",
               "disable_negative_production": "Disable negative production values",
               "realtime_update_throttle": "Minimum time between realtime entity updates [s]",
-              "enable_additional_metrics": "[Metered only] Enable additional metrics like total amps, frequency, apparent and reactive power and power factor."
+              "enable_additional_metrics": "[Metered only] Enable additional metrics like total amps, frequency, apparent and reactive power and power factor.",
+              "dpel_min_interval": "Minimum time between DPEL commands [s]"
             },
             "data_description": {
-              "realtime_update_throttle": "Only applies to realtime updates (to preventing any overload on the system)"
+              "realtime_update_throttle": "Only applies to realtime updates (to preventing any overload on the system)",
+              "dpel_min_interval": "0 sends every change right away. Otherwise changes that follow sooner are combined, and the last one is always sent. Turning DPEL on or off is never delayed."
             }
           }
         },
         "data_description": {
-          "time_between_update": "This interval only applies to the polling interval (not on the live updates)"
+          "time_between_update": "This interval only applies to the polling interval (not on the live updates)",
+          "reuse_connections": "Less work for the Envoy. Turn this off when updates fail with connection errors."
         }
       }
     }

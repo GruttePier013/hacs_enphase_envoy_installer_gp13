@@ -42,10 +42,15 @@ PLATFORMS = [
 COORDINATOR = "coordinator"
 NAME = "name"
 READER = "reader"
+DPEL = "dpel"
 
 DEFAULT_SCAN_INTERVAL = 60  # default in seconds
 DEFAULT_REALTIME_UPDATE_THROTTLE = 10
 DEFAULT_GETDATA_TIMEOUT = 60
+DEFAULT_DPEL_MIN_INTERVAL = 0
+# How often to check if all data can be fetched again, after an authentication
+# failure during the setup.
+FULL_DATA_RETRY_SECONDS = 300
 # Refresh the Enphase token this many seconds before it actually expires,
 # so the (slow) cloud refresh does not happen at the last possible moment.
 DEFAULT_TOKEN_REFRESH_BUFFER = 300
@@ -857,6 +862,25 @@ DPEL_LIMIT_NUMBER = NumberEntityDescription(
     native_step=1,
     native_unit_of_measurement=UnitOfPower.WATT,
     device_class=NumberDeviceClass.POWER,
+)
+
+DPEL_SLEW_RATE_NUMBER = NumberEntityDescription(
+    key="dpel_slew_rate",
+    name="DPEL Slew Rate",
+    icon="mdi:slope-uphill",
+    mode="box",
+    native_min_value=1,
+    native_max_value=DPEL_LIMIT_MAX_W,
+    native_step=1,
+    native_unit_of_measurement="W/s",
+)
+
+DPEL_LAST_COMMAND_SENSOR = SensorEntityDescription(
+    key="dpel_last_command",
+    name="DPEL Last Command",
+    icon="mdi:transmission-tower-import",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    entity_category=EntityCategory.DIAGNOSTIC,
 )
 
 STORAGE_RESERVE_SOC_NUMBER = NumberEntityDescription(

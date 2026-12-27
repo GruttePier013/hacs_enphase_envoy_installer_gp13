@@ -18,7 +18,7 @@ from .const import (
     SWITCHES,
     get_model_name,
 )
-from .entity import EnvoyDpelEntityMixin
+from .entity import EnvoyDpelEntityMixin, EnvoyValueMixin
 from .helpers import envoy_command_errors, via_device_kw
 
 
@@ -100,7 +100,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class EnvoySwitchEntity(CoordinatorEntity, SwitchEntity):
+class EnvoySwitchEntity(EnvoyValueMixin, CoordinatorEntity, SwitchEntity):
     def __init__(
         self,
         description,
@@ -184,6 +184,8 @@ class EnvoyStorageSwitchEntity(EnvoySwitchEntity):
 
 class EnvoyInverterSwitchEntity(EnvoySwitchEntity):
     """Switch to force the production of a single microinverter on or off."""
+
+    _value_name = "inverter_power"
 
     def __init__(
         self,

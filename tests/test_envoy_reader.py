@@ -6,6 +6,7 @@ dependency tree (same pattern as test_stream_staleness.py).
 
 import asyncio
 import contextlib
+import datetime
 import importlib
 import json
 import logging
@@ -929,8 +930,28 @@ class TestDpelNeverReported:
         for _ in range(5):
             await r.update_endpoints(["endpoint_dpel"])
 
-        assert r.uri_registry["endpoint_dpel"]["failures"] == 5
+        # After three failures the endpoint is left alone for a while
+        assert r._update_endpoint.await_count == 3
         assert r.dpel_is_assumed is True
+        # The DPEL values stay available, as they are known without it
+        assert not [v for v in r.unavailable_values if v.startswith("dpel_")]
+
+    @pytest.mark.asyncio
+    async def test_slew_rate_and_last_command(self):
+        r = self._setup()
+        assert r.data.get("dpel_slew_rate") == r.default_dpel_slew_rate()
+        assert r.data.get("dpel_last_command") is None
+
+        await r.set_dpel(slew=40, watt=500)
+
+        command = r.data.get("dpel_last_command")
+        assert (command["slew_rate"], command["limit_value_W"]) == (40.0, 500.0)
+        assert datetime.datetime.fromisoformat(command["time"]).tzinfo
+
+        r._async_post = AsyncMock(return_value=httpx.Response(403))
+        with pytest.raises(EnvoyError):
+            await r.set_dpel(slew=99)
+        assert r.data.get("dpel_last_command") == command
 
 
 # ===========================================================================
@@ -1066,6 +1087,21 @@ class TestInverterPower:
         assert r.inverter_power["999999913010"]["power_on"] is True
         assert r.inverter_power["999999913010"]["power_forced_off"] is False
         assert r.all_values["inverter_power"]["999999913010"]["power_on"] is True
+
+    @pytest.mark.asyncio
+    async def test_update_inverter_power_is_not_fetched_every_time(self):
+        r = self._setup()
+        r._async_fetch_with_retry = AsyncMock(
+            return_value=FakeResponse(payload={"powerForcedOff": False})
+        )
+
+        await r.update_inverter_power()
+        await r.update_inverter_power()
+        assert r._async_fetch_with_retry.await_count == 3
+
+        r._inverter_power_fetched -= 601
+        await r.update_inverter_power()
+        assert r._async_fetch_with_retry.await_count == 6
 
     @pytest.mark.asyncio
     async def test_update_inverter_power_reports_forced_off(self):
@@ -1624,6 +1660,145 @@ class TestUpdateEndpointsErrorHandling:
         r._update_endpoint = original_update
         await r.update_endpoints(["endpoint_production_report"])
         assert r.uri_registry["endpoint_production_report"]["failures"] == 0
+
+
+class TestOutdatedValues:
+    """A value is not served forever when its endpoint stops working."""
+
+    def _setup(self, critical):
+        r = make_reader()
+        r.data = EnvoyMeteredWithCT(r)
+        load_all(r)
+        for settings in r.uri_registry.values():
+            settings["critical"] = critical
+            settings["had_data"] = True
+        return r
+
+    @staticmethod
+    def _answer(r, status, **kwargs):
+        async def update(attr, url, only_on_success=False):
+            request = httpx.Request("GET", f"https://envoy/{attr}")
+            setattr(r, attr, httpx.Response(status, request=request, **kwargs))
+
+        r._update_endpoint = update
+
+    @pytest.mark.asyncio
+    async def test_http_error_aborts_the_update(self):
+        r = self._setup(critical=True)
+        self._answer(r, 500)
+
+        await r.update_endpoints(["endpoint_production_report"])
+        await r.update_endpoints(["endpoint_production_report"])
+        with pytest.raises(EnvoyError, match="500"):
+            await r.update_endpoints(["endpoint_production_report"])
+
+    @pytest.mark.asyncio
+    async def test_invalid_json_is_a_failure(self):
+        r = self._setup(critical=True)
+        self._answer(
+            r, 200, text="<html>", headers={"content-type": "application/json"}
+        )
+
+        await r.update_endpoints(["endpoint_production_report"])
+        await r.update_endpoints(["endpoint_production_report"])
+        with pytest.raises(EnvoyError, match="Invalid answer"):
+            await r.update_endpoints(["endpoint_production_report"])
+
+    @pytest.mark.asyncio
+    async def test_optional_endpoint_only_affects_its_own_values(self):
+        r = self._setup(critical=False)
+        self._answer(r, 500)
+
+        for _ in range(3):
+            await r.update_endpoints(["endpoint_pvlimit"])
+
+        assert set(r.unavailable_values) == {"pvlimit_enable", "pvlimit_pct"}
+
+    @pytest.mark.asyncio
+    async def test_unsupported_endpoint_is_no_failure(self):
+        r = self._setup(critical=True)
+        r.uri_registry["endpoint_ensemble_power"]["had_data"] = False
+        self._answer(r, 500)
+
+        for _ in range(5):
+            await r.update_endpoints(["endpoint_ensemble_power"])
+
+        assert r.uri_registry["endpoint_ensemble_power"]["failures"] == 0
+
+    def test_fallback_is_used_instead_of_outdated_data(self):
+        r = self._setup(critical=False)
+        assert r.data.get("production") == 3366.764
+
+        r.uri_registry["endpoint_production_report"]["failures"] = 3
+
+        assert r.data.get("production") != 3366.764
+        assert r.data.get("production") is not None
+        assert "production" not in r.unavailable_values
+        assert "production_l1" in r.unavailable_values
+
+    def test_no_values_when_nothing_is_fetched(self):
+        r = self._setup(critical=False)
+        r.get_inverters = False
+        assert "production" in r.unavailable_values
+        assert "token_type" not in r.unavailable_values
+
+
+class TestLocalConnection:
+    """The requests to the Envoy share their connections."""
+
+    def _setup(self, handler, reuse=True):
+        r = make_reader()
+        r._reuse_connections = reuse
+        r._cookies = httpx.Cookies({"sessionId": "current"})
+        client = r._local_client
+        client._transport = httpx.MockTransport(handler)
+        client._mounts = {}
+        return r
+
+    @pytest.mark.asyncio
+    async def test_client_is_shared_and_keeps_no_cookies(self):
+        cookies = []
+
+        def handler(request):
+            cookies.append(request.headers.get("cookie"))
+            return httpx.Response(200, headers={"set-cookie": "sessionId=other"})
+
+        r = self._setup(handler)
+        client = r._local_client
+        await r._async_fetch_with_retry("https://192.168.1.1/a")
+        resp = await r._async_post("https://192.168.1.1/b")
+
+        assert r._local_client is client
+        assert cookies == ["sessionId=current"] * 2
+        # The answer itself still has its cookies, for the authentication
+        assert resp.cookies["sessionId"] == "other"
+
+        await r.async_close()
+        assert client.is_closed
+        assert r._local_client is not client
+
+    @pytest.mark.asyncio
+    async def test_request_is_repeated_when_the_connection_was_closed(self):
+        calls = []
+
+        def handler(request):
+            calls.append(request.method)
+            if len(calls) == 1:
+                raise httpx.RemoteProtocolError("Server disconnected")
+            return httpx.Response(200)
+
+        r = self._setup(handler)
+        assert (await r._async_post("https://192.168.1.1/b")).status_code == 200
+        assert calls == ["POST", "POST"]
+
+    @pytest.mark.asyncio
+    async def test_no_repeat_without_reuse(self):
+        def handler(request):
+            raise httpx.RemoteProtocolError("Server disconnected")
+
+        r = self._setup(handler, reuse=False)
+        with pytest.raises(httpx.RemoteProtocolError):
+            await r._async_post("https://192.168.1.1/b")
 
 
 # ===========================================================================

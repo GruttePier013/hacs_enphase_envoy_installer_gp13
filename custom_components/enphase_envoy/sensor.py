@@ -19,14 +19,17 @@ from .const import (
     BATTERY_STATE_MAPPING,
     COORDINATOR,
     DOMAIN,
+    DPEL_LAST_COMMAND_SENSOR,
     ENABLE_ADDITIONAL_METRICS,
     LIVE_UPDATEABLE_ENTITIES,
     NAME,
     PHASE_SENSORS,
+    READER,
     SENSORS,
     get_model_name,
     resolve_hardware_id,
 )
+from .entity import EnvoyValueMixin
 from .helpers import via_device_kw
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +48,7 @@ async def async_setup_entry(
     coordinator = data[COORDINATOR]
     name = data[NAME]
     live_entities = data[LIVE_UPDATEABLE_ENTITIES]
+    reader = data[READER]
     options = config_entry.options
 
     entities = []
@@ -285,6 +289,19 @@ async def async_setup_entry(
         )
         entities.append(live_entities[sensor_description.key])
 
+    if reader.supports_dpel:
+        entities.append(
+            EnvoyDpelLastCommandEntity(
+                description=DPEL_LAST_COMMAND_SENSOR,
+                name=f"{name} {DPEL_LAST_COMMAND_SENSOR.name}",
+                device_name=name,
+                device_serial_number=config_entry.unique_id,
+                serial_number=None,
+                coordinator=coordinator,
+                device_host=config_entry.data[CONF_HOST],
+            )
+        )
+
     async_add_entities(entities)
 
 
@@ -325,7 +342,7 @@ class EnvoyEntity(SensorEntity):
         return None
 
 
-class CoordinatedEnvoyEntity(EnvoyEntity, CoordinatorEntity):
+class CoordinatedEnvoyEntity(EnvoyValueMixin, EnvoyEntity, CoordinatorEntity):
     def __init__(
         self,
         description,
@@ -373,7 +390,30 @@ class CoordinatedEnvoyEntity(EnvoyEntity, CoordinatorEntity):
         )
 
 
-class EnvoyDeviceEntity(CoordinatorEntity, SensorEntity):
+class EnvoyDpelLastCommandEntity(CoordinatedEnvoyEntity):
+    """The time of the last DPEL command the Envoy accepted."""
+
+    @property
+    def native_value(self):
+        """Return the time of the last command."""
+        if command := self.coordinator.data.get("dpel_last_command"):
+            return datetime.datetime.fromisoformat(command["time"])
+        return None
+
+    @property
+    def extra_state_attributes(self):
+        """Return the settings of the last command."""
+        if command := self.coordinator.data.get("dpel_last_command"):
+            return {
+                "enabled": command["enable"],
+                "limit": command["limit_value_W"],
+                "mode": "Export" if command["export_limit"] else "Production",
+                "slew_rate": command["slew_rate"],
+            }
+        return None
+
+
+class EnvoyDeviceEntity(EnvoyValueMixin, CoordinatorEntity, SensorEntity):
     def __init__(
         self,
         description,

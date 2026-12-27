@@ -9,12 +9,13 @@ from .const import (
     COORDINATOR,
     DOMAIN,
     DPEL_LIMIT_NUMBER,
+    DPEL_SLEW_RATE_NUMBER,
     NAME,
     PVLIMIT_PCT_NUMBER,
     READER,
     STORAGE_RESERVE_SOC_NUMBER,
 )
-from .entity import EnvoyDpelEntityMixin
+from .entity import EnvoyDpelEntityMixin, EnvoyValueMixin
 from .helpers import envoy_command_errors
 
 
@@ -73,11 +74,22 @@ async def async_setup_entry(
                 reader,
             )
         )
+        entities.append(
+            EnvoyDpelSlewRateEntity(
+                DPEL_SLEW_RATE_NUMBER,
+                f"{name} {DPEL_SLEW_RATE_NUMBER.name}",
+                name,
+                config_entry.unique_id,
+                None,
+                coordinator,
+                reader,
+            )
+        )
 
     async_add_entities(entities)
 
 
-class EnvoyNumberEntity(CoordinatorEntity, NumberEntity):
+class EnvoyNumberEntity(EnvoyValueMixin, CoordinatorEntity, NumberEntity):
     def __init__(
         self,
         description,
@@ -161,3 +173,14 @@ class EnvoyDpelLimitEntity(EnvoyDpelEntityMixin, EnvoyNumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         await self._async_set_dpel(watt=round(value))
+
+
+class EnvoyDpelSlewRateEntity(EnvoyDpelEntityMixin, EnvoyNumberEntity):
+    @property
+    def native_value(self) -> int:
+        """Return the status of the requested attribute."""
+        return round(self.coordinator.data.get("dpel_slew_rate"))
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Update the current value."""
+        await self._async_set_dpel(slew=round(value))

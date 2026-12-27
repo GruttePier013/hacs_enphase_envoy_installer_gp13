@@ -17,9 +17,6 @@ ENVOY_ENDPOINTS = {
         "cache": 0,
         "installer_required": True,
         "optional": True,
-        # The DPEL controls fall back to the last known settings, so a failing
-        # endpoint must not abort the update of all other entities.
-        "critical": False,
     },
     # Production/consumption endpoints
     "production_json": {
@@ -48,7 +45,7 @@ ENVOY_ENDPOINTS = {
     },
     "production_power": {
         "url": "https://{}/ivp/mod/603980032/mode/power",
-        "cache": 0,
+        "cache": 300,
         "installer_required": True,
         "optional": True,
     },
@@ -68,7 +65,7 @@ ENVOY_ENDPOINTS = {
     },
     "pvlimit": {
         "url": "https://{}/ivp/sc/pvlimit",
-        "cache": 0,
+        "cache": 300,
         "installer_required": False,
         "optional": True,
     },

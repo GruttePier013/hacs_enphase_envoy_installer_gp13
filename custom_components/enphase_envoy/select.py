@@ -15,7 +15,7 @@ from .const import (
     STORAGE_MODE_SELECT,
     STORAGE_MODES,
 )
-from .entity import EnvoyDpelEntityMixin
+from .entity import EnvoyDpelEntityMixin, EnvoyValueMixin
 from .helpers import envoy_command_errors
 
 
@@ -64,7 +64,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class EnvoySelectEntity(CoordinatorEntity, SelectEntity):
+class EnvoySelectEntity(EnvoyValueMixin, CoordinatorEntity, SelectEntity):
     def __init__(
         self,
         description,
