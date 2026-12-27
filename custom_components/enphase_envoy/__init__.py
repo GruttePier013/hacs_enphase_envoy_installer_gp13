@@ -50,6 +50,7 @@ from .const import (
     NAME,
     PLATFORMS,
     READER,
+    REALTIME_MONITOR,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
@@ -62,6 +63,7 @@ from .envoy_reader import (
     ManualTokenError,
     StreamData,
 )
+from .realtime import RealtimeMonitor
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -174,6 +176,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     throttle_seconds = options.get(
         "realtime_update_throttle", DEFAULT_REALTIME_UPDATE_THROTTLE
     )
+    monitor = (
+        RealtimeMonitor(throttle_seconds)
+        if options.get("enable_realtime_updates", False)
+        else None
+    )
     dpel = DpelCommander(
         hass,
         coordinator,
@@ -226,6 +233,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         READER: envoy_reader,
         DPEL: dpel,
         LIVE_UPDATEABLE_ENTITIES: live_entities,
+        REALTIME_MONITOR: monitor,
     }
 
     # Create the Envoy device before the platforms are set up, so the inverter,
@@ -246,6 +254,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     @Throttle(time_between_realtime_updates)
     def update_production_meters(streamdata: StreamData):
+        monitor.updated()
         new_data = {}
         total_production = 0
         total_consumption = 0
@@ -315,6 +324,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if live_entities[key].hass:
                     live_entities[key].async_write_ha_state()
 
+    def process_stream_message(streamdata: StreamData) -> None:
+        # Measured before the throttle, which skips the messages that come
+        # sooner than the configured interval.
+        monitor.message_received()
+        update_production_meters(streamdata)
+
     async def read_realtime_updates() -> None:
         while (
             hass.state == CoreState.not_running
@@ -322,8 +337,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             and options.get("enable_realtime_updates", False)
         ):
             result = await envoy_reader.stream_reader(
-                meter_callback=update_production_meters
+                meter_callback=process_stream_message
             )
+            monitor.connection_lost()
             if not result:
                 # If result is False, then we are done reconnecting
                 _LOGGER.warning(

@@ -43,6 +43,7 @@ COORDINATOR = "coordinator"
 NAME = "name"
 READER = "reader"
 DPEL = "dpel"
+REALTIME_MONITOR = "realtime_monitor"
 
 DEFAULT_SCAN_INTERVAL = 60  # default in seconds
 DEFAULT_REALTIME_UPDATE_THROTTLE = 10
@@ -884,6 +885,29 @@ DPEL_LAST_COMMAND_SENSOR = SensorEntityDescription(
     icon="mdi:transmission-tower-import",
     device_class=SensorDeviceClass.TIMESTAMP,
     entity_category=EntityCategory.DIAGNOSTIC,
+)
+
+REALTIME_SENSORS = (
+    SensorEntityDescription(
+        key="realtime_message_interval",
+        name="Realtime Message Interval",
+        icon="mdi:timer-outline",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
+        key="realtime_interval_difference",
+        name="Realtime Interval Difference",
+        icon="mdi:timer-alert-outline",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
 )
 
 STORAGE_RESERVE_SOC_NUMBER = NumberEntityDescription(

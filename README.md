@@ -104,6 +104,8 @@ iguration.
 |Envoy xxx Reactive Power L1 ¹|sensor.envoy_xxx_reactive_power_l1|var|
 |Envoy xxx Reactive Power L2 ¹|sensor.envoy_xxx_reactive_power_l2|var|
 |Envoy xxx Reactive Power L3 ¹|sensor.envoy_xxx_reactive_power_l3|var|
+|Envoy xxx Realtime Interval Difference ²|sensor.envoy_xxx_realtime_interval_difference|s|
+|Envoy xxx Realtime Message Interval ²|sensor.envoy_xxx_realtime_message_interval|s|
 |Envoy xxx Today's Energy Consumption|sensor.envoy_xxx_today_s_energy_consumption|Wh|
 |Envoy xxx Today's Energy Consumption L1|sensor.envoy_xxx_today_s_energy_consumption_l1|Wh|
 |Envoy xxx Today's Energy Consumption L2|sensor.envoy_xxx_today_s_energy_consumption_l2|Wh|
@@ -122,6 +124,12 @@ An automation that changes the limit often can be slowed down with the option "M
 
 > [!WARNING]
 > Until a limit and mode have been set, these are 0 W and `Production`: turning the switch on then stops the solar production. Set the limit and mode first.
+
+#### Realtime interval
+² Only with realtime updates enabled. These sensors tell whether the Envoy keeps up with the option "Minimum time between realtime updates". They cover the last five minutes and are refreshed with every poll.
+
+- `Realtime Message Interval`: the average time between two messages of the Envoy. The attributes show the configured interval, the longest interval, the average time between two updates in Home Assistant (`update_interval`), the number of messages, and how often the connection was lost.
+- `Realtime Interval Difference`: the message interval minus the configured interval. Below zero, the Envoy is faster than needed. Above zero, it can't keep up and a longer interval makes sense. With a configured interval of 0, every message is used and this equals the message interval.
 
 #### When the Envoy does not answer
 An endpoint of the Envoy that fails three updates in a row makes its own entities unavailable, instead of showing an old value. Only when an essential endpoint fails, such as the production, all entities become unavailable.
