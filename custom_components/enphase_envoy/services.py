@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import voluptuous as vol
 from homeassistant.core import (
     HomeAssistant,
@@ -14,9 +16,9 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import COORDINATOR, DOMAIN, READER
+from .const import COORDINATOR, DOMAIN, DPEL, READER
 from .envoy_reader import EnvoyReader
-from .helpers import async_set_dpel, envoy_command_errors
+from .helpers import envoy_command_errors
 
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 
@@ -35,8 +37,8 @@ UPLOAD_GRID_PROFILE_SCHEMA = BASE_SCHEMA.extend({vol.Required("file"): cv.string
 
 
 @callback
-def _get_envoy(call: ServiceCall) -> tuple[DataUpdateCoordinator, EnvoyReader]:
-    """Return the coordinator and reader of the Envoy an action is meant for."""
+def _get_entry_data(call: ServiceCall) -> dict[str, Any]:
+    """Return the data of the Envoy an action is meant for."""
     envoys = call.hass.data.get(DOMAIN, {})
     entry_id = call.data.get(ATTR_CONFIG_ENTRY_ID)
     if entry_id is None:
@@ -49,14 +51,18 @@ def _get_envoy(call: ServiceCall) -> tuple[DataUpdateCoordinator, EnvoyReader]:
     if entry_id not in envoys:
         raise ServiceValidationError("The Envoy is not configured or not loaded")
 
-    return envoys[entry_id][COORDINATOR], envoys[entry_id][READER]
+    return envoys[entry_id]
+
+
+@callback
+def _get_envoy(call: ServiceCall) -> tuple[DataUpdateCoordinator, EnvoyReader]:
+    """Return the coordinator and reader of the Envoy an action is meant for."""
+    data = _get_entry_data(call)
+    return data[COORDINATOR], data[READER]
 
 
 async def _async_enable_dpel(call: ServiceCall) -> None:
-    coordinator, reader = _get_envoy(call)
-    await async_set_dpel(
-        coordinator,
-        reader,
+    await _get_entry_data(call)[DPEL].async_set(
         enable=True,
         watt=call.data["watt"],
         slew=call.data.get("slew_rate"),
@@ -65,8 +71,7 @@ async def _async_enable_dpel(call: ServiceCall) -> None:
 
 
 async def _async_disable_dpel(call: ServiceCall) -> None:
-    coordinator, reader = _get_envoy(call)
-    await async_set_dpel(coordinator, reader, enable=False)
+    await _get_entry_data(call)[DPEL].async_set(enable=False)
 
 
 async def _async_get_grid_profiles(call: ServiceCall) -> ServiceResponse:

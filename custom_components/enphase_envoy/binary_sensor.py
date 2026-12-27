@@ -15,6 +15,7 @@ from .const import (
     get_model_name,
     resolve_hardware_id,
 )
+from .entity import EnvoyValueMixin
 from .helpers import via_device_kw
 
 
@@ -130,7 +131,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class EnvoyInverterEntity(CoordinatorEntity, BinarySensorEntity):
+class EnvoyInverterEntity(EnvoyValueMixin, CoordinatorEntity, BinarySensorEntity):
     def __init__(
         self,
         description,
@@ -213,7 +214,7 @@ class EnvoyInverterEntity(CoordinatorEntity, BinarySensorEntity):
             )
 
 
-class EnvoyBaseEntity(CoordinatorEntity):
+class EnvoyBaseEntity(EnvoyValueMixin, CoordinatorEntity):
     """Envoy entity"""
 
     MODEL = "Envoy"
@@ -362,7 +363,7 @@ class EnvoyRelayContactEntity(EnvoyRelayEntity):
         )
 
 
-class EnvoyBatteryEntity(CoordinatorEntity, BinarySensorEntity):
+class EnvoyBatteryEntity(EnvoyValueMixin, CoordinatorEntity, BinarySensorEntity):
     """Envoy battery entity."""
 
     def __init__(

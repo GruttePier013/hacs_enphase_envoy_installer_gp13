@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from datetime import timedelta
+import time
+from datetime import datetime, timedelta
 
 import httpx
 from homeassistant.config_entries import ConfigEntry
@@ -26,6 +27,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -35,22 +37,28 @@ from .const import (
     CONF_SERIAL,
     CONF_TOKEN_SOURCE,
     COORDINATOR,
+    DEFAULT_DPEL_MIN_INTERVAL,
     DEFAULT_GETDATA_TIMEOUT,
     DEFAULT_REALTIME_UPDATE_THROTTLE,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TOKEN_REFRESH_BUFFER,
     DOMAIN,
+    DPEL,
+    FULL_DATA_RETRY_SECONDS,
     LIVE_UPDATEABLE_ENTITIES,
+    LIVE_VALUE_SECONDS,
     NAME,
     PLATFORMS,
     READER,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
+from .dpel import DpelCommander
 from .envoy_reader import (
     EnlightenError,
     EnvoyError,
     EnvoyReader,
+    EnvoyReaderError,
     ManualTokenError,
     StreamData,
 )
@@ -104,7 +112,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         token_source=config.get(CONF_TOKEN_SOURCE),
         manual_token=config.get(CONF_TOKEN),
         token_refresh_buffer_seconds=DEFAULT_TOKEN_REFRESH_BUFFER,
+        reuse_connections=options.get("reuse_connections", True),
     )
+    entry.async_on_unload(envoy_reader.async_close)
     await envoy_reader._sync_store(load=True)
 
     # Keep the Enphase token fresh in the background, so a slow or failing
@@ -134,6 +144,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             # The envoy_reader.all_values will adjust production values, based on option key
             data = envoy_reader.all_values
+            data["unavailable_values"] = envoy_reader.unavailable_values
+
+        dpel.apply_pending(data)
+        # A poll must not put an older value over the one of the realtime stream.
+        for key, received in live_values.items():
+            if time.monotonic() - received < LIVE_VALUE_SECONDS + throttle_seconds:
+                data[key] = coordinator.data[key]
+                if key in data["unavailable_values"]:
+                    data["unavailable_values"].remove(key)
 
         await envoy_reader._sync_store()
         return data
@@ -149,6 +168,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ),
     )
 
+    live_entities: dict = {}
+    # When the realtime stream last sent a value, by key.
+    live_values: dict[str, float] = {}
+    throttle_seconds = options.get(
+        "realtime_update_throttle", DEFAULT_REALTIME_UPDATE_THROTTLE
+    )
+    dpel = DpelCommander(
+        hass,
+        coordinator,
+        envoy_reader,
+        options.get("dpel_min_interval", DEFAULT_DPEL_MIN_INTERVAL),
+    )
+
     try:
         await coordinator.async_config_entry_first_refresh()
     except ConfigEntryAuthFailed as err:
@@ -157,6 +189,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise
         envoy_reader.get_inverters = False
         await coordinator.async_config_entry_first_refresh()
+
+        async def _async_retry_full_data(_: datetime) -> None:
+            """Set up all entities as soon as the Envoy gives access again."""
+            try:
+                await envoy_reader.get_data(force=True)
+            except (httpx.HTTPError, EnvoyReaderError) as retry_err:
+                _LOGGER.debug("Still no access to all data: %s", retry_err)
+            else:
+                _LOGGER.info("All data can be fetched again, reloading")
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+        _LOGGER.warning(
+            "The Envoy refuses access to part of the data, trying again every %s minutes",
+            FULL_DATA_RETRY_SECONDS // 60,
+        )
+        entry.async_on_unload(
+            async_track_time_interval(
+                hass,
+                _async_retry_full_data,
+                timedelta(seconds=FULL_DATA_RETRY_SECONDS),
+            )
+        )
 
     if not entry.unique_id:
         try:
@@ -170,10 +224,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         COORDINATOR: coordinator,
         NAME: name,
         READER: envoy_reader,
+        DPEL: dpel,
+        LIVE_UPDATEABLE_ENTITIES: live_entities,
     }
-    live_entities = hass.data[DOMAIN][entry.entry_id].setdefault(
-        LIVE_UPDATEABLE_ENTITIES, {}
-    )
 
     # Create the Envoy device before the platforms are set up, so the inverter,
     # relay and battery devices can reference it as their via device. The
@@ -189,11 +242,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Finally, start measuring production counters
-    time_between_realtime_updates = timedelta(
-        seconds=options.get(
-            "realtime_update_throttle", DEFAULT_REALTIME_UPDATE_THROTTLE
-        ),
-    )
+    time_between_realtime_updates = timedelta(seconds=throttle_seconds)
 
     @Throttle(time_between_realtime_updates)
     def update_production_meters(streamdata: StreamData):
@@ -256,6 +305,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             new_data["net_consumption"] = total_net_consumption
 
         for key, value in new_data.items():
+            if key in live_entities:
+                live_values[key] = time.monotonic()
             if live_entities.get(key, False) and coordinator.data.get(key) != value:
                 # Update the value in the coordinator
                 coordinator.data[key] = value
@@ -291,6 +342,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     @callback
     async def _async_stop(_: Event) -> None:
+        await dpel.async_shutdown()
+
         _LOGGER.debug("Stopping loop for /stream/meter")
         await _cancel_realtime_task(task)
 
@@ -330,6 +383,8 @@ async def _cancel_realtime_task(task: asyncio.Future | None) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
+
+    await hass.data[DOMAIN][entry.entry_id][DPEL].async_shutdown()
 
     if task := hass.data[DOMAIN][entry.entry_id].get("realtime_loop"):
         _LOGGER.debug("Stopping loop for /stream/meter")

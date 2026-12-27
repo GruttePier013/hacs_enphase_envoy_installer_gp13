@@ -56,7 +56,8 @@
           "enable_pcu_comm_check": "Powerline communication level sensors inschakelen (langzaam)",
           "devstatus_device_data": "Gebruik alternatief endpoint 'devstatus' (alleen installer account) voor apparaat sensoren",
           "lifetime_production_correction": "Correctie van lifetime production waarde (Wh)",
-          "disabled_endpoints": "[Geavanceerd] Uitgeschakelde Envoy endpoints"
+          "disabled_endpoints": "[Geavanceerd] Uitgeschakelde Envoy endpoints",
+          "reuse_connections": "Houd verbindingen met de Envoy open tijdens een update"
         },
         "sections": {
           "metered_options": {
@@ -65,15 +66,18 @@
               "enable_realtime_updates": "Gebruik real-time updates",
               "disable_negative_production": "Voorkom negatieve productie waardes",
               "realtime_update_throttle": "Minimale tijd tussen real-time updates [s]",
-              "enable_additional_metrics": "Extra metrics inschakelen, zoals total amps, frequency, apparent and reactive power en power factor."
+              "enable_additional_metrics": "Extra metrics inschakelen, zoals total amps, frequency, apparent and reactive power en power factor.",
+              "dpel_min_interval": "Minimale tijd tussen DPEL opdrachten [s]"
             },
             "data_description": {
-              "realtime_update_throttle": "Dit interval is van toepassing op real-time updates (om eventuele overload met updates te voorkomen)"
+              "realtime_update_throttle": "Dit interval is van toepassing op real-time updates (om eventuele overload met updates te voorkomen)",
+              "dpel_min_interval": "0 verstuurt elke wijziging direct. Anders worden wijzigingen die eerder volgen samengevoegd, en wordt de laatste altijd verstuurd. DPEL aan- of uitzetten wordt nooit uitgesteld."
             }
           }
         },
         "data_description": {
-          "time_between_update": "Dit interval is alleen van toepassing voor het pollen van URLs"
+          "time_between_update": "Dit interval is alleen van toepassing voor het pollen van URLs",
+          "reuse_connections": "Minder werk voor de Envoy. Zet dit uit als updates mislukken met verbindingsfouten."
         }
       }
     }

@@ -11,10 +11,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import DOMAIN
-from .envoy_reader import EnvoyReader, EnvoyReaderError
+from .envoy_reader import EnvoyReaderError
 
 # HA Core 2026.8 deprecated `via_device` in favour of `via_device_id`, which
 # takes a device id instead of an identifier tuple. Older versions reject
@@ -49,18 +48,3 @@ def envoy_command_errors() -> Iterator[None]:
         raise HomeAssistantError(
             f"Sending the command to the Envoy failed: {err or type(err).__name__}"
         ) from err
-
-
-async def async_set_dpel(
-    coordinator: DataUpdateCoordinator, reader: EnvoyReader, **settings: Any
-) -> None:
-    """Send a DPEL change; shared by the actions and the DPEL entities."""
-    with envoy_command_errors():
-        await reader.set_dpel(**settings)
-
-    # Show the accepted settings right away. The refresh confirms them, but only
-    # when the Envoy reports the DPEL settings.
-    for key in ("dpel_enabled", "dpel_limit", "dpel_mode"):
-        coordinator.data[key] = reader.data.get(key)
-    coordinator.async_update_listeners()
-    await coordinator.async_request_refresh()

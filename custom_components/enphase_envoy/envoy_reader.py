@@ -9,8 +9,10 @@ import logging
 import re
 import time
 from functools import cache
+from http.cookiejar import DefaultCookiePolicy
 from json.decoder import JSONDecodeError
 from typing import ClassVar
+from xml.parsers.expat import ExpatError
 
 import httpx
 import jwt
@@ -41,6 +43,14 @@ ENDPOINT_URL_CHECK_JWT = "https://{}/auth/check_jwt"
 # the previous value, before the update cycle is aborted (so entities
 # report unavailable instead of serving stale data indefinitely).
 MAX_ENDPOINT_FAILURES = 3
+
+# How long an optional endpoint is left alone once it keeps failing, so its
+# timeouts do not slow down every update.
+ENDPOINT_RETRY_SECONDS = 300
+
+# The power state of every microinverter takes a request of its own, and only
+# changes when somebody switches it.
+INVERTER_POWER_INTERVAL_SECONDS = 600
 
 # Retry interval for the background token refresh loop when a refresh fails.
 TOKEN_REFRESH_RETRY_SECONDS = 60
@@ -210,6 +220,10 @@ class ManualTokenError(EnlightenError):
 
 class EnvoyError(EnvoyReaderError):
     pass
+
+
+class EnvoyEndpointError(EnvoyError):
+    """An endpoint that used to work answered with an error."""
 
 
 class FileData:
@@ -455,6 +469,26 @@ class EnvoyData:
 
         return result
 
+    def is_unavailable(self, name):
+        """True when a value only comes from endpoints that keep failing."""
+        # The DPEL values fall back to the last known settings.
+        failing = self.reader.failing_endpoints
+        if not failing or name.startswith("dpel_"):
+            return False
+
+        if hasattr(type(self), attr := f"{name}_value"):
+            paths = getattr(self, attr)
+            if isinstance(paths, str):
+                paths = [paths]
+            return all(path.split(".", 1)[0] in failing for path in paths)
+
+        endpoints = self._envoy_properties.get(name)
+        if name in ("inverter_device_data", "relay_device_data"):
+            endpoints = self.reader.device_data_endpoint
+        if isinstance(endpoints, str):
+            endpoints = [endpoints]
+        return any(endpoint in failing for endpoint in endpoints or [])
+
     def _resolve_path(self, path, default=None):
         _LOGGER.debug("Resolving jsonpath %s", path)
 
@@ -489,8 +523,10 @@ class EnvoyData:
             paths = getattr(self, attr)
             if isinstance(paths, (list, tuple)):
                 # Ordered fallback candidates: first path that resolves
-                # to a value wins (e.g. CT metering, else inverters).
-                for path in paths:
+                # to a value wins (e.g. CT metering, else inverters). The
+                # data of a failing endpoint is old, so it comes last.
+                failing = self.reader.failing_endpoints
+                for path in sorted(paths, key=lambda p: p.split(".", 1)[0] in failing):
                     result = self._resolve_path(path)
                     if result is not None:
                         break
@@ -824,6 +860,18 @@ class EnvoyMeteredWithCT(EnvoyMetered):
     def dpel_mode(self):
         return "Export" if self.reader.dpel_settings["export_limit"] else "Production"
 
+    @envoy_property(required_endpoint="endpoint_dpel")
+    def dpel_slew_rate(self):
+        return float(
+            self.reader.dpel_settings["slew_rate"]
+            or self.reader.default_dpel_slew_rate()
+        )
+
+    @envoy_property()
+    def dpel_last_command(self):
+        """The last DPEL settings the Envoy accepted, with the time."""
+        return self.reader.dpel_last_command
+
 
 class EnvoyReader:
     """Instance of EnvoyReader"""
@@ -848,6 +896,7 @@ class EnvoyReader:
         device_data_endpoint="endpoint_device_data",
         token_source=None,
         manual_token=None,
+        reuse_connections=True,
     ):
         """Init the EnvoyReader."""
         self.host = host.lower()
@@ -860,6 +909,9 @@ class EnvoyReader:
         self._auth_lock = asyncio.Lock()
 
         self._async_client = async_client
+        # Client for the requests to the Envoy itself, see _local_client.
+        self._shared_client = None
+        self._reuse_connections = reuse_connections
         self._authorization_header = None
         self._cookies = None
         # Token the current session cookies were minted for; used to avoid
@@ -884,6 +936,7 @@ class EnvoyReader:
 
         # Power state of the microinverters, keyed by serial number.
         self.inverter_power = {}
+        self._inverter_power_fetched = 0
 
         self.uri_registry = {}
         for key, endpoint in ENVOY_ENDPOINTS.items():
@@ -920,16 +973,24 @@ class EnvoyReader:
         cache=10,
         installer_required=False,
         optional=False,
-        critical=True,
+        critical=None,
     ):
+        """Register an endpoint.
+
+        :param critical: abort the update when the endpoint keeps failing,
+            instead of only making its own values unavailable. By default
+            this is the case for the endpoints that are not optional.
+        """
         self.uri_registry[attr] = {
             "url": url,
             "cache_time": cache,
             "last_fetch": 0,
             "installer_required": installer_required,
             "optional": optional,
-            "critical": critical,
+            "critical": not optional if critical is None else critical,
             "failures": 0,
+            "retry_at": 0,
+            "had_data": False,
         }
         setattr(self, attr, None)
         return self.uri_registry[attr]
@@ -940,6 +1001,27 @@ class EnvoyReader:
 
         # Setting last_fetch to 0 ensures it will be fetched upon next run
         self.uri_registry[attr]["last_fetch"] = 0
+        self.uri_registry[attr]["retry_at"] = 0
+
+    @property
+    def failing_endpoints(self):
+        """The endpoints that keep failing, so their data is out of date."""
+        if not self.get_inverters:
+            # Nothing is fetched any more after an authentication failure.
+            return set(self.uri_registry)
+
+        return {
+            endpoint
+            for endpoint, settings in self.uri_registry.items()
+            if settings["failures"] >= MAX_ENDPOINT_FAILURES
+        }
+
+    @property
+    def unavailable_values(self):
+        """The names of the values that are out of date."""
+        return [
+            name for name in self.data._attributes if self.data.is_unavailable(name)
+        ]
 
     @property
     def _token(self):
@@ -966,8 +1048,62 @@ class EnvoyReader:
 
     @property
     def async_client(self):
-        """Return the httpx client."""
+        """Return a httpx client for a cloud login, which needs its own cookies."""
         return self._async_client or httpx.AsyncClient(verify=False)
+
+    @property
+    def _local_client(self):
+        """Return the client for the requests to the Envoy.
+
+        It is shared, as setting up a TLS connection for every request is a
+        lot of work for the Envoy. The number of connections is limited for
+        the same reason.
+        """
+        if self._async_client:
+            return self._async_client
+
+        if self._shared_client is None or self._shared_client.is_closed:
+            self._shared_client = httpx.AsyncClient(
+                verify=False,
+                limits=httpx.Limits(
+                    max_connections=4,
+                    max_keepalive_connections=4 if self._reuse_connections else 0,
+                ),
+            )
+            # The session cookies are passed with every request; the client
+            # must not add cookies of an earlier session.
+            self._shared_client.cookies.jar.set_policy(
+                DefaultCookiePolicy(allowed_domains=[])
+            )
+        return self._shared_client
+
+    async def _async_local_request(self, method, url, **kwargs):
+        """Send a request to the Envoy with the current session."""
+
+        async def send():
+            return await self._local_client.request(
+                method,
+                url,
+                headers=self._authorization_header,
+                cookies=self._cookies,
+                timeout=30,
+                **kwargs,
+            )
+
+        try:
+            return await send()
+        except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError) as err:
+            if not self._reuse_connections:
+                raise
+            # The Envoy may close a connection right when it is used again.
+            # Every request can safely be repeated.
+            _LOGGER.debug("Connection lost (%s), sending %s again", err, url)
+            return await send()
+
+    async def async_close(self):
+        """Close the connections to the Envoy."""
+        if self._shared_client:
+            await self._shared_client.aclose()
 
     async def _update_endpoint(self, attr, url, only_on_success=False):
         """Update a property from an endpoint."""
@@ -985,44 +1121,19 @@ class EnvoyReader:
     async def _async_fetch_with_retry(self, url, **kwargs):
         """Fetch the url, retrying once on a 401 after refreshing auth.
 
-        Transport errors are not retried here: the endpoint failure is
-        counted per cycle and retried on the next update run instead.
+        Timeouts are not retried here: the endpoint failure is counted per
+        cycle and retried on the next update run instead.
         """
-        _LOGGER.debug(
-            "HTTP GET Attempt #1: %s %s",
-            url,
-            self._auth_log_context(),
-        )
-        async with self.async_client as client:
-            resp = await client.get(
-                url,
-                headers=self._authorization_header,
-                cookies=self._cookies,
-                timeout=30,
-                **kwargs,
-            )
-            if resp.status_code != 401:
-                _LOGGER.debug("Fetched from %s: %s: %s", url, resp, resp.text)
-                return resp
-
+        _LOGGER.debug("HTTP GET Attempt #1: %s %s", url, self._auth_log_context())
+        resp = await self._async_local_request("GET", url, **kwargs)
+        if resp.status_code == 401:
             _LOGGER.debug("Received 401 from Envoy; refreshing auth and retrying")
             await self._renew_session()
+            _LOGGER.debug("HTTP GET Attempt #2: %s %s", url, self._auth_log_context())
+            resp = await self._async_local_request("GET", url, **kwargs)
 
-            _LOGGER.debug(
-                "HTTP GET Attempt #2: %s %s",
-                url,
-                self._auth_log_context(),
-            )
-            async with self.async_client as client:
-                resp = await client.get(
-                    url,
-                    headers=self._authorization_header,
-                    cookies=self._cookies,
-                    timeout=30,
-                    **kwargs,
-                )
-                _LOGGER.debug("Fetched from %s: %s: %s", url, resp, resp.text)
-                return resp
+        _LOGGER.debug("Fetched from %s: %s: %s", url, resp, resp.text)
+        return resp
 
     async def _renew_session(self):
         """Replace a session that was rejected by the Envoy.
@@ -1065,18 +1176,10 @@ class EnvoyReader:
         _LOGGER.debug("HTTP POST Attempt: %s", url)
         _LOGGER.debug("HTTP POST Data: %s", data)
         try:
-            async with self.async_client as client:
-                resp = await client.post(
-                    url,
-                    headers=self._authorization_header,
-                    cookies=self._cookies,
-                    data=data,
-                    timeout=30,
-                    **kwargs,
-                )
-                _LOGGER.debug("HTTP POST %s: %s: %s", url, resp, resp.text)
-                _LOGGER.debug("HTTP POST cookies received: %s", list(resp.cookies))
-                return resp
+            resp = await self._async_local_request("POST", url, data=data, **kwargs)
+            _LOGGER.debug("HTTP POST %s: %s: %s", url, resp, resp.text)
+            _LOGGER.debug("HTTP POST cookies received: %s", list(resp.cookies))
+            return resp
         except httpx.TransportError as e:
             _LOGGER.debug("TransportError: %s", e)
             raise
@@ -1085,17 +1188,9 @@ class EnvoyReader:
         _LOGGER.debug("HTTP PUT Attempt: %s %s", url, self._auth_log_context())
         _LOGGER.debug("HTTP PUT Data: %s", data)
         try:
-            async with self.async_client as client:
-                resp = await client.put(
-                    url,
-                    headers=self._authorization_header,
-                    cookies=self._cookies,
-                    json=data,
-                    timeout=30,
-                    **kwargs,
-                )
-                _LOGGER.debug("HTTP PUT %s: %s: %s", url, resp, resp.text)
-                return resp
+            resp = await self._async_local_request("PUT", url, json=data, **kwargs)
+            _LOGGER.debug("HTTP PUT %s: %s: %s", url, resp, resp.text)
+            return resp
         except httpx.TransportError as e:
             _LOGGER.debug("TransportError: %s", e)
             raise
@@ -1527,6 +1622,11 @@ class EnvoyReader:
         if endpoints is None:
             endpoints = self.data.required_endpoints | self.required_endpoints
 
+        # A slow optional endpoint must not use up the time of the others.
+        endpoints = sorted(
+            endpoints,
+            key=lambda e: not self.uri_registry.get(e, {}).get("critical", False),
+        )
         _LOGGER.debug("Updating endpoints %s", endpoints)
         for endpoint in endpoints:
             endpoint_settings = self.uri_registry.get(endpoint)
@@ -1556,6 +1656,10 @@ class EnvoyReader:
                 )
                 continue
 
+            if time.time() < endpoint_settings["retry_at"]:
+                _LOGGER.debug("Skipping failing endpoint %s for now", endpoint)
+                continue
+
             endpoint_settings.setdefault("last_fetch", 0)
             time_since_last_fetch = time.time() - endpoint_settings["last_fetch"]
             if time_since_last_fetch > endpoint_settings["cache_time"]:
@@ -1568,7 +1672,8 @@ class EnvoyReader:
                         attr=endpoint,
                         url=endpoint_settings["url"],
                     )
-                except httpx.HTTPError as err:
+                    self._store_endpoint_data(endpoint)
+                except (httpx.HTTPError, EnvoyError, ValueError, ExpatError) as err:
                     failures = endpoint_settings.get("failures", 0) + 1
                     endpoint_settings["failures"] = failures
                     # Make sure a failing endpoint is retried on the next
@@ -1587,9 +1692,11 @@ class EnvoyReader:
                         continue
 
                     if not endpoint_settings["critical"]:
-                        # The values of this endpoint do not depend on a
-                        # successful fetch, so the other entities must not
-                        # suffer from it. Report it once.
+                        # Only the values of this endpoint become unavailable
+                        # (see unavailable_values). Report it once.
+                        endpoint_settings["retry_at"] = (
+                            time.time() + ENDPOINT_RETRY_SECONDS
+                        )
                         _LOGGER.log(
                             logging.WARNING
                             if failures == MAX_ENDPOINT_FAILURES
@@ -1608,7 +1715,9 @@ class EnvoyReader:
                         endpoint,
                         failures,
                     )
-                    raise
+                    if isinstance(err, (httpx.HTTPError, EnvoyError)):
+                        raise
+                    raise EnvoyError(f"Invalid answer from {endpoint}: {err}") from err
                 else:
                     endpoint_settings["failures"] = 0
                 _LOGGER.debug(
@@ -1623,21 +1732,41 @@ class EnvoyReader:
                     endpoint_settings["last_fetch"],
                     endpoint_settings["cache_time"],
                 )
+                if endpoint not in self.data.data:
+                    # The data object was replaced after the last fetch.
+                    self._store_endpoint_data(endpoint)
 
-            if self.data:
-                self.data.set_endpoint_data(endpoint, getattr(self, endpoint))
+    def _store_endpoint_data(self, endpoint):
+        """Parse the last response of an endpoint."""
+        response = getattr(self, endpoint)
+        if response is None:
+            return
 
-    async def get_data(self, get_inverters=True):
+        settings = self.uri_registry[endpoint]
+        if response.status_code == 200:
+            self.data.set_endpoint_data(endpoint, response)
+            settings["had_data"] = True
+        elif settings["had_data"]:
+            # Not every Envoy or account supports every endpoint, so an error
+            # only counts when the endpoint worked before. Its data would
+            # otherwise look valid forever.
+            raise EnvoyEndpointError(f"HTTP {response.status_code}")
+
+    async def get_data(self, get_inverters=True, force=False):
         """
         Fetch data from the endpoint and if inverters selected default
         to fetching inverter data.
+
+        :param force: fetch all data, also when that was turned off because of
+            an authentication failure
         """
         await self.init_authentication()
 
-        if not self.endpoint_type:
+        if force or not self.endpoint_type:
+            # With force the refused answers have to be fetched again as well.
             await self.detect_model()
 
-        if not self.get_inverters or not get_inverters:
+        if not force and (not self.get_inverters or not get_inverters):
             return
 
         # Fetch inverter status and stuff, raise exception if unauthorized.
@@ -1836,6 +1965,14 @@ class EnvoyReader:
         if not ctrl_eids:
             return
 
+        if (
+            set(ctrl_eids) == set(self.inverter_power)
+            and time.time() - self._inverter_power_fetched
+            < INVERTER_POWER_INTERVAL_SECONDS
+        ):
+            return
+        self._inverter_power_fetched = time.time()
+
         results = await asyncio.gather(
             *(
                 self._fetch_inverter_power(serial_number, device.get("ctrl_eid"))
@@ -1847,6 +1984,7 @@ class EnvoyReader:
         inverter_power = {}
         for (serial_number, _), result in zip(ctrl_eids.items(), results):
             if isinstance(result, Exception):
+                self._inverter_power_fetched = 0  # retry on the next update
                 _LOGGER.warning(
                     "Error fetching power state of inverter %s: %s",
                     serial_number,
@@ -1928,6 +2066,11 @@ class EnvoyReader:
         )
 
     @property
+    def dpel_last_command(self):
+        """The last settings the Envoy accepted from us, and when."""
+        return self._store_data.get("dpel_last_command")
+
+    @property
     def dpel_settings(self):
         """The current DPEL settings.
 
@@ -1992,7 +2135,12 @@ class EnvoyReader:
                 self.data.data["endpoint_dpel"] = {"dynamic_pel_settings": settings}
             else:
                 self._store_data["dpel"] = settings
-                self._store_update_pending = True
+
+            self._store_data["dpel_last_command"] = {
+                "time": datetime.datetime.now(tz=datetime.UTC).isoformat(),
+                **settings,
+            }
+            self._store_update_pending = True
 
             # Make sure the next poll will update the endpoint.
             self._clear_endpoint_cache("endpoint_dpel")

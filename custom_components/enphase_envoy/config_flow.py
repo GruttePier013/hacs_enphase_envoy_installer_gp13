@@ -27,6 +27,7 @@ from homeassistant.util.network import is_ipv4_address, is_ipv6_address
 from .const import (
     CONF_SERIAL,
     CONF_TOKEN_SOURCE,
+    DEFAULT_DPEL_MIN_INTERVAL,
     DEFAULT_GETDATA_TIMEOUT,
     DEFAULT_REALTIME_UPDATE_THROTTLE,
     DEFAULT_SCAN_INTERVAL,
@@ -75,6 +76,7 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> EnvoyRead
         enlighten_serial_num=data[CONF_SERIAL],
         token_source=data[ADVANCED_OPTIONS][CONF_TOKEN_SOURCE],
         manual_token=data[ADVANCED_OPTIONS].get(CONF_TOKEN),
+        reuse_connections=False,
     )
 
     try:
@@ -342,6 +344,7 @@ class EnvoyOptionsFlowHandler(OptionsFlowWithReload):
                 "enable_realtime_updates",
                 "disable_negative_production",
                 "realtime_update_throttle",
+                "dpel_min_interval",
                 ENABLE_ADDITIONAL_METRICS,
             ):
                 if key in metered_options:
@@ -395,6 +398,12 @@ class EnvoyOptionsFlowHandler(OptionsFlowWithReload):
                             ),
                         ): vol.All(vol.Coerce(int), vol.Range(min=0)),
                         vol.Optional(
+                            "dpel_min_interval",
+                            default=self.config_entry.options.get(
+                                "dpel_min_interval", DEFAULT_DPEL_MIN_INTERVAL
+                            ),
+                        ): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
+                        vol.Optional(
                             ENABLE_ADDITIONAL_METRICS,
                             default=self.config_entry.options.get(
                                 ENABLE_ADDITIONAL_METRICS, False
@@ -404,6 +413,10 @@ class EnvoyOptionsFlowHandler(OptionsFlowWithReload):
                 ),
                 {"collapsed": False},
             ),
+            vol.Optional(
+                "reuse_connections",
+                default=self.config_entry.options.get("reuse_connections", True),
+            ): bool,
             vol.Optional(
                 "enable_pcu_comm_check",
                 default=self.config_entry.options.get("enable_pcu_comm_check", False),
