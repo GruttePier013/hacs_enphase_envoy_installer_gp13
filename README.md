@@ -125,6 +125,9 @@ An automation that changes the limit often can be slowed down with the option "M
 > [!WARNING]
 > Until a limit and mode have been set, these are 0 W and `Production`: turning the switch on then stops the solar production. Set the limit and mode first.
 
+#### Production switch
+`switch.envoy_xxx_production` turns the production of all microinverters on or off. It always exists, and every change is sent to the Envoy. When the Envoy does not report the state, the switch shows the last known one as assumed state, or `unknown` when there is none yet. An installer token is needed to change it.
+
 #### Realtime interval
 ² Only with realtime updates enabled. These sensors tell whether the Envoy keeps up with the option "Minimum time between realtime updates". They cover the last five minutes and are refreshed with every poll.
 

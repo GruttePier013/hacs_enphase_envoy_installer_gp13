@@ -63,6 +63,20 @@ async def async_setup_entry(
                         reader,
                     )
                 )
+        elif switch_description.key == "production_power":
+            # Always available, also when the Envoy did not report the state
+            # during the setup.
+            entities.append(
+                EnvoyProductionSwitchEntity(
+                    switch_description,
+                    f"{name} {switch_description.name}",
+                    name,
+                    config_entry.unique_id,
+                    None,
+                    coordinator,
+                    reader,
+                )
+            )
         else:
             if coordinator.data.get(switch_description.key) is not None:
                 entity_name = f"{name} {switch_description.name}"
@@ -165,6 +179,34 @@ class EnvoySwitchEntity(EnvoyValueMixin, CoordinatorEntity, SwitchEntity):
         set_func = getattr(self.reader, f"set_{self.entity_description.key}")
         with envoy_command_errors():
             await set_func(False)
+        await self.coordinator.async_request_refresh()
+
+
+class EnvoyProductionSwitchEntity(EnvoySwitchEntity):
+    """Switch to turn the production of all microinverters on or off."""
+
+    @property
+    def assumed_state(self) -> bool:
+        """Return True when the Envoy does not confirm the state."""
+        return self.reader.production_power_is_assumed
+
+    async def async_turn_on(self, **kwargs):
+        """Turn the entity on."""
+        await self._async_set_production(True)
+
+    async def async_turn_off(self, **kwargs):
+        """Turn the entity off."""
+        await self._async_set_production(False)
+
+    async def _async_set_production(self, power_on: bool) -> None:
+        with envoy_command_errors():
+            await self.reader.set_production_power(power_on)
+
+        # Show the accepted state, without waiting for the next poll.
+        self.coordinator.data["production_power"] = self.reader.data.get(
+            "production_power"
+        )
+        self.coordinator.async_update_listeners()
         await self.coordinator.async_request_refresh()
 
 
