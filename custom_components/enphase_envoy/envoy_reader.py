@@ -439,7 +439,12 @@ class EnvoyData:
                 self._envoy_properties[attr], (str, list)
             ):
                 value = getattr(self, attr)
-                if self.initial_update_finished and value in (None, [], {}):
+                if (
+                    self.initial_update_finished
+                    and value in (None, [], {})
+                    # Its switch always exists, so keep asking for the state.
+                    and attr != "production_power"
+                ):
                     # When the value is None or empty list or dict,
                     # then the endpoint is useless for this token,
                     # so do not require it.
@@ -471,9 +476,9 @@ class EnvoyData:
 
     def is_unavailable(self, name):
         """True when a value only comes from endpoints that keep failing."""
-        # The DPEL values fall back to the last known settings.
+        # These values fall back to the last known settings.
         failing = self.reader.failing_endpoints
-        if not failing or name.startswith("dpel_"):
+        if not failing or name.startswith("dpel_") or name == "production_power":
             return False
 
         if hasattr(type(self), attr := f"{name}_value"):
@@ -577,10 +582,8 @@ class EnvoyStandard(EnvoyData):
 
     @envoy_property(required_endpoint="endpoint_production_power")
     def production_power(self):
-        """Return production power status reported by Envoy"""
-        force_off = self._resolve_path("endpoint_production_power.powerForcedOff")
-        if force_off is not None:
-            return not force_off
+        """Return production power status, or the last known one."""
+        return self.reader.production_power_state
 
     @envoy_property(required_endpoint="endpoint_mod")
     def inverter_ctrl_eids(self):
@@ -1922,8 +1925,41 @@ class EnvoyReader:
     async def production_l3(self):
         return self.process_production_value(self.data.get("production_l3"))
 
+    @property
+    def _reported_production_power(self):
+        """The state the Envoy reports, or None when it reports none."""
+        payload = self.data.data.get("endpoint_production_power")
+        force_off = payload.get("powerForcedOff") if isinstance(payload, dict) else None
+        return None if force_off is None else not force_off
+
+    @property
+    def production_power_is_assumed(self):
+        """True when the state is not confirmed by the Envoy."""
+        response = self.endpoint_production_power
+        return (
+            self._reported_production_power is None
+            or (response is not None and response.status_code != 200)
+            or self.uri_registry["endpoint_production_power"]["failures"]
+            >= MAX_ENDPOINT_FAILURES
+        )
+
+    @property
+    def production_power_state(self):
+        """The reported state, else the last known one, which is stored."""
+        reported = self._reported_production_power
+        known = self._store_data.get("production_power")
+        if reported is None:
+            return known
+        if reported != known:
+            self._store_data["production_power"] = reported
+            self._store_update_pending = True
+        return reported
+
     async def set_production_power(self, power_on):
-        self._require_endpoint("endpoint_production_power")
+        """Turn the production on or off.
+
+        The change is always sent, also when the Envoy never reported a state.
+        """
         formatted_url = ENVOY_ENDPOINTS["production_power"]["url"].format(self.host)
         power_forced_off = 0 if power_on else 1
         await self._async_write(
@@ -1931,8 +1967,16 @@ class EnvoyReader:
             formatted_url,
             data={"length": 1, "arr": [power_forced_off]},
         )
+        # Show the accepted state right away.
+        if self._reported_production_power is not None:
+            self.data.data["endpoint_production_power"] = {
+                "powerForcedOff": bool(power_forced_off)
+            }
+        self._store_data["production_power"] = bool(power_on)
+        self._store_update_pending = True
         # Make sure the next poll will update the endpoint.
         self._clear_endpoint_cache("endpoint_production_power")
+        await self._sync_store()
 
     async def _fetch_inverter_power(self, serial_number, ctrl_eid):
         """Fetch the power mode of a single microinverter."""

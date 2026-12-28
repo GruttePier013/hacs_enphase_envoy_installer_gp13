@@ -767,6 +767,69 @@ class TestSetDpel:
         assert payload["dynamic_pel_settings"]["enable"] is False
 
 
+class TestProductionSwitch:
+    """The switch works when the endpoint never reported a state."""
+
+    def _setup(self, store=None):
+        r = make_reader(token_type="installer")
+        r.data = EnvoyMeteredWithCT(r)
+        r._store = store
+        r._async_put = AsyncMock(return_value=httpx.Response(200))
+        return r
+
+    @pytest.mark.asyncio
+    async def test_never_reported(self):
+        r = self._setup()
+        assert r.data.get("production_power") is None
+        assert r.production_power_is_assumed is True
+
+        await r.set_production_power(False)
+
+        assert r._async_put.call_args.kwargs["data"] == {"length": 1, "arr": [1]}
+        assert r.data.get("production_power") is False
+        assert r.production_power_is_assumed is True
+
+    @pytest.mark.asyncio
+    async def test_reported_state_wins_and_change_shows_right_away(self):
+        r = self._setup()
+        load_all(r)
+        assert r.data.get("production_power") is True
+        assert r.production_power_is_assumed is False
+
+        await r.set_production_power(False)
+        assert r.data.get("production_power") is False
+
+        r.data.data["endpoint_production_power"] = {"powerForcedOff": False}
+        assert r.data.get("production_power") is True
+
+    @pytest.mark.asyncio
+    async def test_refused_change_keeps_the_state(self):
+        r = self._setup()
+        load_all(r)
+        r._async_put = AsyncMock(return_value=httpx.Response(403))
+        with pytest.raises(EnvoyError, match="403"):
+            await r.set_production_power(False)
+        assert r.data.get("production_power") is True
+
+    @pytest.mark.asyncio
+    async def test_state_survives_a_restart(self):
+        store = AsyncMock()
+        r = self._setup(store)
+        r._store_data = {"token": "abc"}
+        await r.set_production_power(False)
+
+        store.async_load.return_value = store.async_save.call_args.args[0]
+        r = self._setup(store)
+        await r._sync_store(load=True)
+        assert r.data.get("production_power") is False
+
+    def test_endpoint_is_kept_after_a_failed_first_fetch(self):
+        r = self._setup()
+        r.data.initial_update_finished = True
+        assert "endpoint_production_power" in r.data.required_endpoints
+        assert "endpoint_pvlimit" not in r.data.required_endpoints
+
+
 class TestDpelNeverReported:
     """The DPEL controls work when the endpoint never reported anything."""
 
