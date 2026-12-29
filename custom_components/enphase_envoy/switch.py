@@ -114,20 +114,6 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-def confirmation_attributes(reader, endpoint: str, is_assumed: bool) -> dict:
-    """Return attributes that tell if, and why not, a state is confirmed.
-
-    Used instead of an assumed state, for which Home Assistant shows two
-    buttons in place of a toggle.
-    """
-    if not is_assumed:
-        return {"confirmed": True}
-    return {
-        "confirmed": False,
-        "reason": reader.endpoint_issue(endpoint) or "no state in the answer",
-    }
-
-
 class EnvoySwitchEntity(EnvoyValueMixin, CoordinatorEntity, SwitchEntity):
     def __init__(
         self,
@@ -204,14 +190,8 @@ class EnvoyProductionSwitchEntity(EnvoySwitchEntity):
         """Return the state; on, as the default of an Envoy, when unknown."""
         return self.coordinator.data.get("production_power") is not False
 
-    @property
-    def extra_state_attributes(self):
-        """Tell if the Envoy confirms the state."""
-        return confirmation_attributes(
-            self.reader,
-            "endpoint_production_power",
-            self.reader.production_power_is_assumed,
-        )
+    def _get_unconfirmed_reason(self) -> str | None:
+        return self.reader.production_power_unconfirmed_reason
 
     async def async_turn_on(self, **kwargs):
         """Turn the entity on."""
@@ -251,6 +231,9 @@ class EnvoyInverterSwitchEntity(EnvoySwitchEntity):
     """Switch to force the production of a single microinverter on or off."""
 
     _value_name = "inverter_power"
+
+    def _get_unconfirmed_reason(self) -> str | None:
+        return (self._inverter or {}).get("issue")
 
     def __init__(
         self,
@@ -360,15 +343,11 @@ class EnvoyDpelSwitchEntity(EnvoyDpelEntityMixin, CoordinatorEntity, SwitchEntit
 
     @property
     def assumed_state(self) -> bool:
-        """Return False, to be shown as a toggle."""
-        return False
+        """Return False, as Home Assistant shows two buttons otherwise.
 
-    @property
-    def extra_state_attributes(self):
-        """Tell if the Envoy confirms the state."""
-        return confirmation_attributes(
-            self.reader, "endpoint_dpel", self.reader.dpel_is_assumed
-        )
+        The attribute "confirmed" tells whether the Envoy reports the state.
+        """
+        return False
 
     @property
     def name(self):

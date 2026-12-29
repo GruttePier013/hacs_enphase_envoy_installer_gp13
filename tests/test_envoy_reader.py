@@ -1233,6 +1233,48 @@ class TestInverterPower:
         assert r.all_values["inverter_power"]["999999913010"]["power_on"] is True
 
     @pytest.mark.asyncio
+    async def test_changed_inverter_is_confirmed_by_the_envoy(self):
+        r = self._setup()
+        r._async_put = AsyncMock(return_value=httpx.Response(200))
+        off = FakeResponse(payload={"powerForcedOff": True})
+        on = FakeResponse(payload={"powerForcedOff": False})
+        r._async_fetch_with_retry = AsyncMock(return_value=on)
+        await r.update_inverter_power()
+        serial = next(iter(r.inverter_power))
+        assert not r.inverter_power[serial].get("issue")
+
+        await r.set_inverter_power(serial, False)
+        assert "not reported" in r.inverter_power[serial]["issue"]
+
+        # Only the changed one is asked again; an old answer does not win yet
+        r._async_fetch_with_retry.reset_mock()
+        await r.update_inverter_power()
+        assert r._async_fetch_with_retry.await_count == 1
+        assert r.inverter_power[serial]["power_on"] is False
+        assert "old state" in r.inverter_power[serial]["issue"]
+
+        r._async_fetch_with_retry.return_value = off
+        await r.update_inverter_power()
+        assert r.inverter_power[serial]["power_on"] is False
+        assert not r.inverter_power[serial].get("issue")
+
+    @pytest.mark.asyncio
+    async def test_reported_state_wins_in_the_end(self):
+        r = self._setup()
+        r._async_put = AsyncMock(return_value=httpx.Response(200))
+        r._async_fetch_with_retry = AsyncMock(
+            return_value=FakeResponse(payload={"powerForcedOff": False})
+        )
+        await r.update_inverter_power()
+        serial = next(iter(r.inverter_power))
+        await r.set_inverter_power(serial, False)
+
+        r.inverter_power[serial]["changed_at"] -= 601
+        await r.update_inverter_power()
+        assert r.inverter_power[serial]["power_on"] is True
+        assert not r.inverter_power[serial].get("issue")
+
+    @pytest.mark.asyncio
     async def test_update_inverter_power_is_not_fetched_every_time(self):
         r = self._setup()
         r._async_fetch_with_retry = AsyncMock(
@@ -1885,6 +1927,43 @@ class TestOutdatedValues:
         r.get_inverters = False
         assert "production" in r.unavailable_values
         assert "token_type" not in r.unavailable_values
+
+
+class TestUnconfirmedValues:
+    """Every value tells whether the last answer of the Envoy confirms it."""
+
+    def _setup(self):
+        r = make_reader(token_type="installer")
+        r.data = EnvoyMeteredWithCT(r)
+        load_all(r)
+        return r
+
+    def _reasons(self, r):
+        return r.unconfirmed_values(r.all_values)
+
+    def test_reported_values_are_confirmed(self):
+        r = self._setup()
+        reasons = self._reasons(r)
+        for name in ("production", "production_l1", "inverter_production"):
+            assert name not in reasons
+        assert all(r.data.get(name) is None for name in reasons if "dpel" not in name)
+
+    def test_kept_value_after_one_failure(self):
+        r = self._setup()
+        r.uri_registry["endpoint_pvlimit"]["failures"] = 1
+        reasons = self._reasons(r)
+        assert reasons["pvlimit_pct"] == "no valid answer"
+        assert "production" not in reasons
+        # Not unavailable yet
+        assert "pvlimit_pct" not in r.unavailable_values
+
+    def test_only_the_used_candidate_counts(self):
+        r = self._setup()
+        # Production comes from the CT report, its fallback does not matter
+        r.uri_registry["endpoint_production_json"]["failures"] = 1
+        assert "production" not in self._reasons(r)
+        r.uri_registry["endpoint_production_report"]["failures"] = 1
+        assert "production" in self._reasons(r)
 
 
 class TestLocalConnection:

@@ -444,6 +444,11 @@ class EnvoyRealtimeSensor(CoordinatedEnvoyEntity):
         """Stay available when polling fails, as the stream is separate."""
         return True
 
+    def _get_unconfirmed_reason(self) -> str | None:
+        if self._monitor.statistics() is None:
+            return "no realtime data received"
+        return None
+
     @property
     def native_value(self):
         """Return the measured interval, or the difference with the option."""

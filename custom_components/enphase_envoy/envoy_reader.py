@@ -503,6 +503,47 @@ class EnvoyData:
             endpoints = [endpoints]
         return any(endpoint in failing for endpoint in endpoints or [])
 
+    def unconfirmed_reason(self, name, value):
+        """Tell why a value is not confirmed by the last answer of the Envoy.
+
+        Returns None when it is. A value is kept during a short failure, so it
+        can be an older one.
+        """
+        if name == "production_power":
+            return self.reader.production_power_unconfirmed_reason
+        if name == "dpel_last_command":
+            # Only commands that were accepted are kept.
+            return None if value else "no command accepted yet"
+        if name.startswith("dpel_"):
+            return self.reader.dpel_unconfirmed_reason
+        if value is None:
+            return "no value in the answer"
+        if not any(s["failures"] for s in self.reader.uri_registry.values()):
+            return None
+
+        if hasattr(type(self), attr := f"{name}_value"):
+            paths = getattr(self, attr)
+            if not isinstance(paths, (list, tuple)):
+                paths = [paths]
+            # The same order as in get(): the first path with a value is used.
+            failing = self.reader.failing_endpoints
+            endpoints = [
+                path.split(".", 1)[0]
+                for path in sorted(paths, key=lambda p: p.split(".", 1)[0] in failing)
+                if self._resolve_path(path) is not None
+            ][:1]
+        else:
+            endpoints = self._envoy_properties.get(name)
+            if name in ("inverter_device_data", "relay_device_data"):
+                endpoints = self.reader.device_data_endpoint
+            if isinstance(endpoints, str):
+                endpoints = [endpoints]
+
+        for endpoint in endpoints or []:
+            if self.reader.uri_registry[endpoint]["failures"]:
+                return self.reader.endpoint_issue(endpoint)
+        return None
+
     def _resolve_path(self, path, default=None):
         _LOGGER.debug("Resolving jsonpath %s", path)
 
@@ -1051,6 +1092,17 @@ class EnvoyReader:
             for endpoint, settings in self.uri_registry.items()
             if settings["failures"] >= MAX_ENDPOINT_FAILURES
         }
+
+    def unconfirmed_values(self, values):
+        """Return which values the last answer does not confirm, and why.
+
+        :param values: the result of all_values
+        """
+        reasons = {
+            name: self.data.unconfirmed_reason(name, value)
+            for name, value in values.items()
+        }
+        return {name: reason for name, reason in reasons.items() if reason}
 
     @property
     def unavailable_values(self):
@@ -1988,6 +2040,14 @@ class EnvoyReader:
         )
 
     @property
+    def production_power_unconfirmed_reason(self):
+        """Why the Envoy does not confirm the state, or None when it does."""
+        if not self.production_power_is_assumed:
+            return None
+        issue = self.endpoint_issue("endpoint_production_power")
+        return issue or "no value in the answer"
+
+    @property
     def production_power_state(self):
         """The reported state, else the last known one, which is stored."""
         reported = self._reported_production_power
@@ -2053,13 +2113,23 @@ class EnvoyReader:
         if not ctrl_eids:
             return
 
+        inverter_power = {}
         if (
             set(ctrl_eids) == set(self.inverter_power)
             and time.time() - self._inverter_power_fetched
             < INVERTER_POWER_INTERVAL_SECONDS
         ):
-            return
-        self._inverter_power_fetched = time.time()
+            # In between, only ask for the ones that are not confirmed yet.
+            inverter_power = dict(self.inverter_power)
+            ctrl_eids = {
+                serial_number: device
+                for serial_number, device in ctrl_eids.items()
+                if self.inverter_power[serial_number].get("issue")
+            }
+            if not ctrl_eids:
+                return
+        else:
+            self._inverter_power_fetched = time.time()
 
         results = await asyncio.gather(
             *(
@@ -2069,10 +2139,9 @@ class EnvoyReader:
             return_exceptions=True,
         )
 
-        inverter_power = {}
         for (serial_number, _), result in zip(ctrl_eids.items(), results):
+            previous = self.inverter_power.get(serial_number)
             if isinstance(result, Exception):
-                self._inverter_power_fetched = 0  # retry on the next update
                 _LOGGER.warning(
                     "Error fetching power state of inverter %s: %s",
                     serial_number,
@@ -2080,9 +2149,24 @@ class EnvoyReader:
                 )
                 # Keep the previous state, so a temporary failure does not
                 # make the switch unavailable.
-                previous = self.inverter_power.get(serial_number)
                 if previous:
-                    inverter_power[serial_number] = previous
+                    inverter_power[serial_number] = {
+                        **previous,
+                        "issue": "no valid answer",
+                    }
+                continue
+
+            if (
+                previous
+                and result["power_on"] != previous["power_on"]
+                and time.time() - previous.get("changed_at", 0)
+                < INVERTER_POWER_INTERVAL_SECONDS
+            ):
+                # The Envoy can report the old state for a while.
+                inverter_power[serial_number] = {
+                    **previous,
+                    "issue": "changed, the Envoy still reports the old state",
+                }
                 continue
 
             inverter_power[serial_number] = result
@@ -2107,6 +2191,8 @@ class EnvoyReader:
         # without waiting for the next poll.
         inverter["power_forced_off"] = not power_on
         inverter["power_on"] = power_on
+        inverter["changed_at"] = time.time()
+        inverter["issue"] = "changed, not reported by the Envoy yet"
         self.inverter_power[serial_number] = inverter
 
     def default_dpel_slew_rate(self):
@@ -2152,6 +2238,13 @@ class EnvoyReader:
             or (response is not None and response.status_code != 200)
             or self.uri_registry["endpoint_dpel"]["failures"] >= MAX_ENDPOINT_FAILURES
         )
+
+    @property
+    def dpel_unconfirmed_reason(self):
+        """Why the Envoy does not confirm the settings, or None when it does."""
+        if not self.dpel_is_assumed:
+            return None
+        return self.endpoint_issue("endpoint_dpel") or "no value in the answer"
 
     @property
     def dpel_last_command(self):
