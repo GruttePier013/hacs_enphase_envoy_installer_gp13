@@ -116,7 +116,7 @@ iguration.
 |Envoy xxx Today's Energy Production L3|sensor.envoy_xxx_today_s_energy_production_l3|Wh|
 
 #### DPEL
-The DPEL switch, limit, mode and slew rate are available on every metered Envoy with a production CT, also when the Envoy never reported any DPEL settings. In that case they show the last settings that were sent. As soon as the Envoy reports the settings, those are shown instead.
+The DPEL switch (see [Account type](#account-type)), limit, mode and slew rate are available on every metered Envoy with a production CT, also when the Envoy never reported any DPEL settings. In that case they show the last settings that were sent. As soon as the Envoy reports the settings, those are shown instead.
 
 Every change sends the complete set of DPEL settings to the Envoy, and raises an error when the Envoy does not accept it. The switch and the `enphase_envoy.enable_dpel` / `enphase_envoy.disable_dpel` actions do the same; the switch uses the current limit, mode and slew rate. The `DPEL Last Command` sensor shows when the Envoy last accepted a command, with the settings as attributes.
 
@@ -124,6 +124,11 @@ An automation that changes the limit often can be slowed down with the option "M
 
 > [!WARNING]
 > Until a limit and mode have been set, these are 0 W and `Production`: turning the switch on then stops the solar production. Set the limit and mode first.
+
+#### Account type
+The Envoy only lets an installer or DIY account switch the production and DPEL. The switches for this, also the ones per inverter, are therefore unavailable while the sensor `Token Type` shows `owner`, and available when it shows `installer`. The other DPEL entities stay available, to show the settings that the Envoy reports. An action on an unavailable switch is not sent.
+
+Choose *Reconfigure* at the integration to use another account.
 
 #### Confirmed or not
 Every entity has the attribute `confirmed`. It is `true` when the state comes from the last answer of the Envoy. It is `false` when the state is older, was sent but not reported back, or is a default; `unconfirmed_reason` then tells why. An automation can use it to act on real values only:
@@ -133,7 +138,7 @@ condition: "{{ state_attr('sensor.envoy_xxx_power_production', 'confirmed') is t
 ```
 
 #### Production switch
-`switch.envoy_xxx_production` turns the production of all microinverters on or off. It always exists, and every change is sent to the Envoy. When the Envoy does not report the state, the switch shows the last known one, or on when there is none yet. The state is also requested without an installer token; if the Envoy refuses that, it is tried again every hour.
+`switch.envoy_xxx_production` turns the production of all microinverters on or off. It always exists, and is available with an installer token (see [Account type](#account-type)). Every change is sent to the Envoy. When the Envoy does not report the state, the switch shows the last known one, or on when there is none yet. The state is also requested without an installer token; if the Envoy refuses that, it is tried again every hour.
 
 #### Realtime interval
 ² Only with realtime updates enabled. These sensors tell whether the Envoy keeps up with the option "Minimum time between realtime updates". They cover the last five minutes and are refreshed with every poll.
