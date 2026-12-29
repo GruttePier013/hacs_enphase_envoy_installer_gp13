@@ -131,7 +131,7 @@ The Envoy only lets an installer or DIY account switch the production and DPEL. 
 
 Choose *Reconfigure* at the integration to use another account.
 
-An installer token is valid for 12 hours and an owner token for a year. The sensor `Token Expires` shows until when the current token is valid, with the time it was made (`issued_at`), its validity in hours (`valid_hours`) and whether the integration renews it (`renewed_automatically`) as attributes. A token is renewed five minutes before it expires, except one that you entered yourself.
+An installer token is valid for 12 hours and an owner token for a year. The sensor `Token Expires` shows until when the current token is valid, with the time it was made (`issued_at`), its validity in hours (`valid_hours`) and whether the integration renews it (`renewed_automatically`) as attributes. A token is renewed five minutes before it expires, except one that you entered yourself. For that one, a repair in Home Assistant asks for a new token seven days before it expires (one hour for a token that is valid for less than seven days). You can enter the new token in the repair; it is checked on the Envoy first.
 
 #### Confirmed or not
 Every entity has the attribute `confirmed`. It is `true` when the state comes from the last answer of the Envoy. It is `false` when the state is older, was sent but not reported back, or is a default; `unconfirmed_reason` then tells why. An automation can use it to act on real values only:

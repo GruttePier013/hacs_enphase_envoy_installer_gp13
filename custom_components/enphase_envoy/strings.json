@@ -142,5 +142,31 @@
         "submit": "Save and go back"
       }
     }
+  },
+  "issues": {
+    "token_expires": {
+      "title": "The token of {name} is about to expire",
+      "fix_flow": {
+        "step": {
+          "token": {
+            "title": "Enter a new token",
+            "description": "The token of {name} is valid until {expires}. After that, the Envoy gives no access any more. You entered this token yourself, so it can't be renewed automatically.\n\nMake a new token on {url}, with the account that you want to use. An installer account is needed to switch the production.",
+            "data": {
+              "token": "New token"
+            },
+            "data_description": {
+              "token": "A token for the serial number of this Envoy. It is checked on the Envoy before it is saved."
+            }
+          }
+        },
+        "error": {
+          "invalid_token": "The token is invalid, has expired or was rejected by the Envoy.",
+          "cannot_connect": "Could not connect to the Envoy. Try again later."
+        },
+        "abort": {
+          "entry_removed": "This Envoy has been removed."
+        }
+      }
+    }
   }
 }

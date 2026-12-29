@@ -214,5 +214,31 @@
         }
       }
     }
+  },
+  "issues": {
+    "token_expires": {
+      "title": "Het token van {name} verloopt binnenkort",
+      "fix_flow": {
+        "step": {
+          "token": {
+            "title": "Nieuw token invoeren",
+            "description": "Het token van {name} is geldig tot {expires}. Daarna geeft de Envoy geen toegang meer. Je hebt dit token zelf ingevoerd, dus het kan niet automatisch vernieuwd worden.\n\nMaak een nieuw token op {url}, met het account dat je wilt gebruiken. Voor het schakelen van de productie is een installateursaccount nodig.",
+            "data": {
+              "token": "Nieuw token"
+            },
+            "data_description": {
+              "token": "Een token voor het serienummer van deze Envoy. Het wordt eerst op de Envoy gecontroleerd en dan pas opgeslagen."
+            }
+          }
+        },
+        "error": {
+          "invalid_token": "Het token is ongeldig, verlopen of geweigerd door de Envoy.",
+          "cannot_connect": "Kan geen verbinding maken met de Envoy. Probeer het later opnieuw."
+        },
+        "abort": {
+          "entry_removed": "Deze Envoy is verwijderd."
+        }
+      }
+    }
   }
 }
