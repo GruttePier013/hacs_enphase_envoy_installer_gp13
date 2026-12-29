@@ -18,7 +18,7 @@ from .const import (
     SWITCHES,
     get_model_name,
 )
-from .entity import EnvoyDpelEntityMixin, EnvoyValueMixin
+from .entity import EnvoyDpelEntityMixin, EnvoyInstallerMixin, EnvoyValueMixin
 from .helpers import envoy_command_errors, via_device_kw
 
 
@@ -64,8 +64,8 @@ async def async_setup_entry(
                     )
                 )
         elif switch_description.key == "production_power":
-            # Always available, also when the Envoy did not report the state
-            # during the setup.
+            # Always added, also when the Envoy did not report the state during
+            # the setup.
             entities.append(
                 EnvoyProductionSwitchEntity(
                     switch_description,
@@ -182,7 +182,7 @@ class EnvoySwitchEntity(EnvoyValueMixin, CoordinatorEntity, SwitchEntity):
         await self.coordinator.async_request_refresh()
 
 
-class EnvoyProductionSwitchEntity(EnvoySwitchEntity):
+class EnvoyProductionSwitchEntity(EnvoyInstallerMixin, EnvoySwitchEntity):
     """Switch to turn the production of all microinverters on or off."""
 
     @property
@@ -227,7 +227,7 @@ class EnvoyStorageSwitchEntity(EnvoySwitchEntity):
         await self.coordinator.async_request_refresh()
 
 
-class EnvoyInverterSwitchEntity(EnvoySwitchEntity):
+class EnvoyInverterSwitchEntity(EnvoyInstallerMixin, EnvoySwitchEntity):
     """Switch to force the production of a single microinverter on or off."""
 
     _value_name = "inverter_power"
@@ -318,7 +318,9 @@ class EnvoyInverterSwitchEntity(EnvoySwitchEntity):
         await self.coordinator.async_request_refresh()
 
 
-class EnvoyDpelSwitchEntity(EnvoyDpelEntityMixin, CoordinatorEntity, SwitchEntity):
+class EnvoyDpelSwitchEntity(
+    EnvoyInstallerMixin, EnvoyDpelEntityMixin, CoordinatorEntity, SwitchEntity
+):
     def __init__(
         self,
         name,

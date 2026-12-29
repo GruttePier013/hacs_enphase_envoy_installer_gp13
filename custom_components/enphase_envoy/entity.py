@@ -42,6 +42,19 @@ class EnvoyConfirmedMixin:
         return attributes
 
 
+class EnvoyInstallerMixin:
+    """Makes an entity unavailable when the token does not allow its command.
+
+    The Envoy refuses these commands with a token of the type "owner". Has to
+    come first in the list of base classes.
+    """
+
+    @property
+    def available(self) -> bool:
+        """Return False with an owner token."""
+        return super().available and self.reader.token_type != "owner"
+
+
 class EnvoyValueMixin(EnvoyConfirmedMixin):
     """Makes an entity unavailable when its own value is out of date.
 
