@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import voluptuous as vol
 from homeassistant.components import zeroconf
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlowWithReload
+from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -20,24 +20,18 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult, section
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util.network import is_ipv4_address, is_ipv6_address
 
 from .const import (
     CONF_SERIAL,
     CONF_TOKEN_SOURCE,
-    DEFAULT_DPEL_MIN_INTERVAL,
-    DEFAULT_GETDATA_TIMEOUT,
-    DEFAULT_REALTIME_UPDATE_THROTTLE,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    ENABLE_ADDITIONAL_METRICS,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .envoy_endpoints import ENVOY_ENDPOINTS
 from .envoy_reader import EnlightenError, EnvoyError, EnvoyReader, ManualTokenError
+from .options_flow import EnvoyOptionsFlowHandler
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -325,118 +319,6 @@ class ConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(config_entry: ConfigEntry):
         return EnvoyOptionsFlowHandler()
-
-
-class EnvoyOptionsFlowHandler(OptionsFlowWithReload):
-    """Envoy config flow options handler."""
-
-    async def async_step_init(self, _user_input=None):
-        """Manage the options."""
-        return await self.async_step_user()
-
-    async def async_step_user(self, user_input=None):
-        """Handle a flow initialized by the user."""
-
-        if user_input is not None:
-            data = user_input.copy()
-            metered_options = data.pop("metered_options", {})
-            for key in (
-                "enable_realtime_updates",
-                "disable_negative_production",
-                "realtime_update_throttle",
-                "dpel_min_interval",
-                ENABLE_ADDITIONAL_METRICS,
-            ):
-                if key in metered_options:
-                    data[key] = metered_options[key]
-            return self.async_create_entry(title="", data=data)
-
-        optional_endpoints = {
-            f"endpoint_{key}": key
-            for key, endpoint in ENVOY_ENDPOINTS.items()
-            if endpoint["optional"]
-        }
-        disabled_endpoints = [
-            ep
-            for ep in self.config_entry.options.get("disabled_endpoints", [])
-            if ep in optional_endpoints
-        ]
-
-        schema = {
-            vol.Optional(
-                "time_between_update",
-                default=self.config_entry.options.get(
-                    "time_between_update", DEFAULT_SCAN_INTERVAL
-                ),
-            ): vol.All(vol.Coerce(int), vol.Range(min=5)),
-            vol.Optional(
-                "getdata_timeout",
-                default=self.config_entry.options.get(
-                    "getdata_timeout", DEFAULT_GETDATA_TIMEOUT
-                ),
-            ): vol.All(vol.Coerce(int), vol.Range(min=30)),
-            vol.Optional("metered_options"): section(
-                vol.Schema(
-                    {
-                        vol.Optional(
-                            "enable_realtime_updates",
-                            default=self.config_entry.options.get(
-                                "enable_realtime_updates", False
-                            ),
-                        ): bool,
-                        vol.Optional(
-                            "disable_negative_production",
-                            default=self.config_entry.options.get(
-                                "disable_negative_production", False
-                            ),
-                        ): bool,
-                        vol.Optional(
-                            "realtime_update_throttle",
-                            default=self.config_entry.options.get(
-                                "realtime_update_throttle",
-                                DEFAULT_REALTIME_UPDATE_THROTTLE,
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=0)),
-                        vol.Optional(
-                            "dpel_min_interval",
-                            default=self.config_entry.options.get(
-                                "dpel_min_interval", DEFAULT_DPEL_MIN_INTERVAL
-                            ),
-                        ): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
-                        vol.Optional(
-                            ENABLE_ADDITIONAL_METRICS,
-                            default=self.config_entry.options.get(
-                                ENABLE_ADDITIONAL_METRICS, False
-                            ),
-                        ): bool,
-                    }
-                ),
-                {"collapsed": False},
-            ),
-            vol.Optional(
-                "reuse_connections",
-                default=self.config_entry.options.get("reuse_connections", True),
-            ): bool,
-            vol.Optional(
-                "enable_pcu_comm_check",
-                default=self.config_entry.options.get("enable_pcu_comm_check", False),
-            ): bool,
-            vol.Optional(
-                "devstatus_device_data",
-                default=self.config_entry.options.get("devstatus_device_data", False),
-            ): bool,
-            vol.Optional(
-                "lifetime_production_correction",
-                default=self.config_entry.options.get(
-                    "lifetime_production_correction", 0
-                ),
-            ): vol.All(vol.Coerce(int)),
-            vol.Optional(
-                "disabled_endpoints",
-                description={"suggested_value": disabled_endpoints},
-            ): cv.multi_select(optional_endpoints),
-        }
-        return self.async_show_form(step_id="user", data_schema=vol.Schema(schema))
 
 
 class CannotConnect(HomeAssistantError):
