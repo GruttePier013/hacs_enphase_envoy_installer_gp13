@@ -879,6 +879,14 @@ DPEL_SLEW_RATE_NUMBER = NumberEntityDescription(
     native_unit_of_measurement="W/s",
 )
 
+TOKEN_EXPIRES_SENSOR = SensorEntityDescription(
+    key="token_expires",
+    name="Token Expires",
+    icon="mdi:calendar-clock",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
+
 DPEL_LAST_COMMAND_SENSOR = SensorEntityDescription(
     key="dpel_last_command",
     name="DPEL Last Command",

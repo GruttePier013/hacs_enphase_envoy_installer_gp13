@@ -68,7 +68,7 @@
     "step": {
       "init": {
         "title": "Envoy options",
-        "description": "Account type of the token: **{token_type}**. Switching the production and DPEL needs `installer`; with `owner` the Envoy only allows reading. Change the account with *Reconfigure* in the menu of the integration.",
+        "description": "Account type of the token: **{token_type}**. Switching the production and DPEL needs `installer`; with `owner` the Envoy only allows reading. Change the account with *Reconfigure* in the menu of the integration.\n\nEvery part is saved right away. Close this window when you are done.",
         "menu_options": {
           "updates": "⏱️ Updates",
           "dpel": "⚡ DPEL",
@@ -94,7 +94,8 @@
           "time_between_update": "How often all values are requested. Lower gives newer values, but more work for the Envoy. 60 seconds is fine when realtime updates are on.",
           "enable_realtime_updates": "On: production, consumption and grid power change every few seconds, without extra polling. Also adds two sensors that tell whether the Envoy keeps up. Off: these only change with every poll.",
           "realtime_update_throttle": "Lower reacts faster, but makes the database grow faster. 1 or 2 seconds is suited for automations that control something, 10 seconds for just watching. 0 uses every message of the Envoy."
-        }
+        },
+        "submit": "Save and go back"
       },
       "dpel": {
         "title": "⚡ DPEL",
@@ -104,7 +105,8 @@
         },
         "data_description": {
           "dpel_min_interval": "0 sends every change right away. With for example 10 seconds, changes that follow sooner are combined and the last one is always sent: fewer commands for the Envoy, but a slower reaction. Turning DPEL on or off is never delayed."
-        }
+        },
+        "submit": "Save and go back"
       },
       "values": {
         "title": "📊 Sensors and values",
@@ -119,7 +121,8 @@
           "enable_pcu_comm_check": "Adds a sensor with the powerline signal per device. Handy to find a bad connection. It is requested once an hour, and that update takes a lot longer. Needs an installer account.",
           "disable_negative_production": "At night, the equipment uses a few watts, which shows as negative production. On: down to -15 W is shown as 0 W. A larger negative value stays visible, as that points to a CT that is mounted the wrong way around.",
           "lifetime_production_correction": "Is added to the lifetime production, for example the total of a replaced Envoy. A negative number is subtracted. The energy dashboard sees a change of this value as production, so set it once. Has no effect with a production CT."
-        }
+        },
+        "submit": "Save and go back"
       },
       "connection": {
         "title": "🔌 Connection and problem solving",
@@ -135,7 +138,8 @@
           "reuse_connections": "On: less work for the Envoy and faster updates. Turn it off when the log shows connection errors.",
           "devstatus_device_data": "Reads the voltage, current and temperature of the inverters from 'devstatus' instead of 'device_data'. Try this when those sensors are missing. Needs an installer account.",
           "disabled_endpoints": "Checked means: is not requested any more, and the entities that depend on it stay without a value. Leave everything unchecked, unless a part causes errors or delays."
-        }
+        },
+        "submit": "Save and go back"
       }
     }
   },
@@ -207,6 +211,32 @@
         "config_entry_id": {
           "name": "Envoy",
           "description": "The Envoy to use. Only needed when several Envoys are configured."
+        }
+      }
+    }
+  },
+  "issues": {
+    "token_expires": {
+      "title": "The token of {name} is about to expire",
+      "fix_flow": {
+        "step": {
+          "token": {
+            "title": "Enter a new token",
+            "description": "The token of {name} is valid until {expires}. After that, the Envoy gives no access any more. You entered this token yourself, so it can't be renewed automatically.\n\nMake a new token on {url}, with the account that you want to use. An installer account is needed to switch the production.",
+            "data": {
+              "token": "New token"
+            },
+            "data_description": {
+              "token": "A token for the serial number of this Envoy. It is checked on the Envoy before it is saved."
+            }
+          }
+        },
+        "error": {
+          "invalid_token": "The token is invalid, has expired or was rejected by the Envoy.",
+          "cannot_connect": "Could not connect to the Envoy. Try again later."
+        },
+        "abort": {
+          "entry_removed": "This Envoy has been removed."
         }
       }
     }

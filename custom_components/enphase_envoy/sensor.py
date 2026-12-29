@@ -17,6 +17,7 @@ from homeassistant.util.network import is_ipv6_address
 from .const import (
     ADDITIONAL_METRICS,
     BATTERY_STATE_MAPPING,
+    CONF_TOKEN_SOURCE,
     COORDINATOR,
     DOMAIN,
     DPEL_LAST_COMMAND_SENSOR,
@@ -28,6 +29,7 @@ from .const import (
     REALTIME_MONITOR,
     REALTIME_SENSORS,
     SENSORS,
+    TOKEN_EXPIRES_SENSOR,
     get_model_name,
     resolve_hardware_id,
 )
@@ -293,6 +295,18 @@ async def async_setup_entry(
         )
         entities.append(live_entities[sensor_description.key])
 
+    entities.append(
+        EnvoyTokenExpiresEntity(
+            description=TOKEN_EXPIRES_SENSOR,
+            name=f"{name} {TOKEN_EXPIRES_SENSOR.name}",
+            device_name=name,
+            device_serial_number=config_entry.unique_id,
+            serial_number=None,
+            coordinator=coordinator,
+            device_host=config_entry.data[CONF_HOST],
+        )
+    )
+
     if reader.supports_dpel:
         entities.append(
             EnvoyDpelLastCommandEntity(
@@ -430,6 +444,26 @@ class EnvoyDpelLastCommandEntity(CoordinatedEnvoyEntity):
                 "slew_rate": command["slew_rate"],
             }
         return None
+
+
+class EnvoyTokenExpiresEntity(CoordinatedEnvoyEntity):
+    """Until when the token is valid; refreshed with every poll."""
+
+    @property
+    def extra_state_attributes(self):
+        """Return when the token was made, and whether it is renewed."""
+        config = self.coordinator.config_entry.data
+        attributes = {
+            "renewed_automatically": config.get(CONF_TOKEN_SOURCE) != "manual"
+        }
+        issued = self.coordinator.data.get("token_issued")
+        if issued is not None:
+            attributes["issued_at"] = issued
+            if self.native_value is not None:
+                attributes["valid_hours"] = round(
+                    (self.native_value - issued).total_seconds() / 3600, 1
+                )
+        return attributes
 
 
 class EnvoyRealtimeSensor(CoordinatedEnvoyEntity):

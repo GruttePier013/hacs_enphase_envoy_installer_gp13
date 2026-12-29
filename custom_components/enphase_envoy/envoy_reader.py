@@ -751,6 +751,16 @@ class EnvoyStandard(EnvoyData):
     def token_type(self):
         return self.reader.token_type
 
+    @envoy_property
+    def token_issued(self):
+        """Return when the token was made."""
+        return self.reader.token_time("iat")
+
+    @envoy_property
+    def token_expires(self):
+        """Return until when the token is valid."""
+        return self.reader.token_time("exp")
+
 
 class EnvoyMetered(EnvoyStandard):
     """
@@ -1119,6 +1129,23 @@ class EnvoyReader:
     def _token(self, token_value):
         self._store_data["token"] = token_value
         self._store_update_pending = True
+
+    def token_time(self, claim):
+        """Return a time from the token, or None when it does not have it."""
+        try:
+            decode = jwt.decode(
+                self._token, options={"verify_signature": False}, algorithms="ES256"
+            )
+            return datetime.datetime.fromtimestamp(decode[claim], tz=datetime.UTC)
+        except (
+            jwt.exceptions.DecodeError,
+            KeyError,
+            TypeError,
+            ValueError,
+            OverflowError,
+            OSError,
+        ):
+            return None
 
     def _auth_log_context(self):
         """Describe the auth sent with a request, without credential values."""

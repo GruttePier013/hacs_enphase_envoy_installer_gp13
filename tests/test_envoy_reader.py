@@ -1420,6 +1420,27 @@ class TestEnvoyInfo:
         r = self._setup()
         assert r.data.get("token_type") == "owner"
 
+    def test_token_times(self):
+        r = self._setup()
+        issued = datetime.datetime(2026, 12, 29, 8, 0, tzinfo=datetime.UTC)
+        expires = issued + datetime.timedelta(hours=12)
+        r._token = jwt.encode(
+            {"iat": issued.timestamp(), "exp": expires.timestamp()},
+            "x" * 32,
+            algorithm="HS256",
+        )
+        assert r.data.get("token_issued") == issued
+        assert r.data.get("token_expires") == expires
+
+    @pytest.mark.parametrize(
+        "token", ["", "no token", jwt.encode({"a": 1}, "x" * 32, algorithm="HS256")]
+    )
+    def test_token_times_unknown(self, token):
+        r = self._setup()
+        r._token = token
+        assert r.data.get("token_issued") is None
+        assert r.data.get("token_expires") is None
+
 
 # ===========================================================================
 # all_values (full output dict)

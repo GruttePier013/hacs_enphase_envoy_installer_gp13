@@ -68,7 +68,7 @@
     "step": {
       "init": {
         "title": "Envoy opties",
-        "description": "Accounttype van het token: **{token_type}**. Voor het schakelen van productie en DPEL is `installer` nodig; met `owner` laat de Envoy alleen uitlezen toe. Wijzig het account via *Opnieuw configureren* in het menu van de integratie.",
+        "description": "Accounttype van het token: **{token_type}**. Voor het schakelen van productie en DPEL is `installer` nodig; met `owner` laat de Envoy alleen uitlezen toe. Wijzig het account via *Opnieuw configureren* in het menu van de integratie.\n\nElk onderdeel wordt direct opgeslagen. Sluit dit venster als je klaar bent.",
         "menu_options": {
           "updates": "⏱️ Bijwerken",
           "dpel": "⚡ DPEL",
@@ -94,7 +94,8 @@
           "time_between_update": "Hoe vaak alle waarden worden opgehaald. Lager geeft nieuwere waarden, maar meer werk voor de Envoy. 60 seconden is prima als realtime updates aan staan.",
           "enable_realtime_updates": "Aan: productie, verbruik en netvermogen veranderen elke paar seconden, zonder vaker op te halen. Geeft ook twee sensoren die laten zien of de Envoy het bijhoudt. Uit: deze waarden veranderen alleen bij elke keer ophalen.",
           "realtime_update_throttle": "Lager reageert sneller, maar laat de database sneller groeien. 1 of 2 seconden is geschikt voor automatiseringen die iets regelen, 10 seconden om alleen te kijken. 0 gebruikt elk bericht van de Envoy."
-        }
+        },
+        "submit": "Opslaan en terug"
       },
       "dpel": {
         "title": "⚡ DPEL",
@@ -104,7 +105,8 @@
         },
         "data_description": {
           "dpel_min_interval": "0 verstuurt elke wijziging direct. Met bijvoorbeeld 10 seconden worden wijzigingen die eerder volgen samengevoegd, en wordt de laatste altijd verstuurd: minder opdrachten voor de Envoy, maar een tragere reactie. DPEL aan- of uitzetten wordt nooit uitgesteld."
-        }
+        },
+        "submit": "Opslaan en terug"
       },
       "values": {
         "title": "📊 Sensoren en waarden",
@@ -119,7 +121,8 @@
           "enable_pcu_comm_check": "Geeft per apparaat een sensor met het powerline-signaal. Handig om een slechte verbinding te vinden. Het wordt één keer per uur opgehaald, en die update duurt een stuk langer. Hiervoor is een installateursaccount nodig.",
           "disable_negative_production": "'s Nachts verbruikt de apparatuur een paar watt, en dat is te zien als negatieve productie. Aan: tot -15 W wordt getoond als 0 W. Een grotere negatieve waarde blijft zichtbaar, want die wijst op een CT die verkeerd om zit.",
           "lifetime_production_correction": "Wordt opgeteld bij de totale productie, bijvoorbeeld de stand van een vervangen Envoy. Een negatief getal wordt afgetrokken. Het energiedashboard ziet een wijziging hiervan als productie, dus stel dit één keer in. Heeft geen effect met een productie-CT."
-        }
+        },
+        "submit": "Opslaan en terug"
       },
       "connection": {
         "title": "🔌 Verbinding en problemen oplossen",
@@ -135,7 +138,8 @@
           "reuse_connections": "Aan: minder werk voor de Envoy en snellere updates. Zet dit uit als het logboek verbindingsfouten toont.",
           "devstatus_device_data": "Leest spanning, stroom en temperatuur van de omvormers uit 'devstatus' in plaats van 'device_data'. Probeer dit als die sensoren ontbreken. Hiervoor is een installateursaccount nodig.",
           "disabled_endpoints": "Aangevinkt betekent: wordt niet meer opgehaald, en de entiteiten die ervan afhangen blijven zonder waarde. Laat alles uit staan, tenzij een onderdeel fouten of vertraging geeft."
-        }
+        },
+        "submit": "Opslaan en terug"
       }
     }
   },
@@ -207,6 +211,32 @@
         "config_entry_id": {
           "name": "Envoy",
           "description": "De Envoy die gebruikt moet worden. Alleen nodig als er meerdere Envoys zijn ingesteld."
+        }
+      }
+    }
+  },
+  "issues": {
+    "token_expires": {
+      "title": "Het token van {name} verloopt binnenkort",
+      "fix_flow": {
+        "step": {
+          "token": {
+            "title": "Nieuw token invoeren",
+            "description": "Het token van {name} is geldig tot {expires}. Daarna geeft de Envoy geen toegang meer. Je hebt dit token zelf ingevoerd, dus het kan niet automatisch vernieuwd worden.\n\nMaak een nieuw token op {url}, met het account dat je wilt gebruiken. Voor het schakelen van de productie is een installateursaccount nodig.",
+            "data": {
+              "token": "Nieuw token"
+            },
+            "data_description": {
+              "token": "Een token voor het serienummer van deze Envoy. Het wordt eerst op de Envoy gecontroleerd en dan pas opgeslagen."
+            }
+          }
+        },
+        "error": {
+          "invalid_token": "Het token is ongeldig, verlopen of geweigerd door de Envoy.",
+          "cannot_connect": "Kan geen verbinding maken met de Envoy. Probeer het later opnieuw."
+        },
+        "abort": {
+          "entry_removed": "Deze Envoy is verwijderd."
         }
       }
     }

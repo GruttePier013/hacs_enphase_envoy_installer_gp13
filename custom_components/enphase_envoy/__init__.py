@@ -65,6 +65,7 @@ from .envoy_reader import (
 )
 from .realtime import RealtimeMonitor
 from .services import async_setup_services
+from .token_issue import async_check_token, async_delete_token_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -252,6 +253,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    @callback
+    def _check_token() -> None:
+        async_check_token(hass, entry, envoy_reader)
+
+    _check_token()
+    entry.async_on_unload(coordinator.async_add_listener(_check_token))
+
     # Finally, start measuring production counters
     time_between_realtime_updates = timedelta(seconds=throttle_seconds)
 
@@ -420,4 +428,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
+        if entry.disabled_by:
+            async_delete_token_issue(hass, entry)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clean up after a config entry was removed."""
+    async_delete_token_issue(hass, entry)
