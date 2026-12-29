@@ -186,9 +186,12 @@ class EnvoyProductionSwitchEntity(EnvoySwitchEntity):
     """Switch to turn the production of all microinverters on or off."""
 
     @property
-    def assumed_state(self) -> bool:
-        """Return True when the Envoy does not confirm the state."""
-        return self.reader.production_power_is_assumed
+    def is_on(self) -> bool:
+        """Return the state; on, as the default of an Envoy, when unknown."""
+        return self.coordinator.data.get("production_power") is not False
+
+    def _get_unconfirmed_reason(self) -> str | None:
+        return self.reader.production_power_unconfirmed_reason
 
     async def async_turn_on(self, **kwargs):
         """Turn the entity on."""
@@ -228,6 +231,9 @@ class EnvoyInverterSwitchEntity(EnvoySwitchEntity):
     """Switch to force the production of a single microinverter on or off."""
 
     _value_name = "inverter_power"
+
+    def _get_unconfirmed_reason(self) -> str | None:
+        return (self._inverter or {}).get("issue")
 
     def __init__(
         self,
@@ -334,6 +340,14 @@ class EnvoyDpelSwitchEntity(EnvoyDpelEntityMixin, CoordinatorEntity, SwitchEntit
         self._device_serial_number = device_serial_number
         CoordinatorEntity.__init__(self, coordinator)
         self.reader = reader
+
+    @property
+    def assumed_state(self) -> bool:
+        """Return False, as Home Assistant shows two buttons otherwise.
+
+        The attribute "confirmed" tells whether the Envoy reports the state.
+        """
+        return False
 
     @property
     def name(self):

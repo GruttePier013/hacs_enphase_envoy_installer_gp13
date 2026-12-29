@@ -78,11 +78,21 @@ async def async_get_config_entry_diagnostics(
         {
             "entry": entry.as_dict(),
             "data": coordinator.data,
+            # The raw answers, to see why a state is not confirmed.
+            "answers": {
+                endpoint: reader.data.data.get(endpoint)
+                for endpoint in ("endpoint_production_power", "endpoint_dpel")
+            },
+            "account": {
+                "token_type": reader.token_type,
+                "disable_installer_account_use": reader.disable_installer_account_use,
+            },
             "realtime": monitor.statistics() if monitor else None,
             "endpoints": {
                 endpoint: {
                     "status": getattr(getattr(reader, endpoint), "status_code", None),
                     "failures": settings["failures"],
+                    "issue": reader.endpoint_issue(endpoint),
                 }
                 for endpoint, settings in reader.uri_registry.items()
             },

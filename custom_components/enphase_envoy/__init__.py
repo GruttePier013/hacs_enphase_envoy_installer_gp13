@@ -146,13 +146,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
             # The envoy_reader.all_values will adjust production values, based on option key
             data = envoy_reader.all_values
+            unconfirmed_values = envoy_reader.unconfirmed_values(data)
             data["unavailable_values"] = envoy_reader.unavailable_values
+            data["unconfirmed_values"] = unconfirmed_values
 
         dpel.apply_pending(data)
         # A poll must not put an older value over the one of the realtime stream.
         for key, received in live_values.items():
             if time.monotonic() - received < LIVE_VALUE_SECONDS + throttle_seconds:
                 data[key] = coordinator.data[key]
+                data["unconfirmed_values"].pop(key, None)
                 if key in data["unavailable_values"]:
                     data["unavailable_values"].remove(key)
 
