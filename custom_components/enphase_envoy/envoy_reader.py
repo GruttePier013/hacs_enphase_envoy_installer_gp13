@@ -52,6 +52,9 @@ ENDPOINT_RETRY_SECONDS = 300
 # changes when somebody switches it.
 INVERTER_POWER_INTERVAL_SECONDS = 600
 
+# How long to wait after the Envoy refused an endpoint for this account.
+REFUSED_RETRY_SECONDS = 3600
+
 # Retry interval for the background token refresh loop when a refresh fails.
 TOKEN_REFRESH_RETRY_SECONDS = 60
 
@@ -382,7 +385,9 @@ class EnvoyData:
             # It is a server error, do not store endpoint_data
             return
 
+        # Leave out parameters, as in "application/json; charset=utf-8".
         content_type = response.headers.get("content-type", "application/json")
+        content_type = content_type.split(";", 1)[0].strip().lower()
         path = response.url.path
 
         if endpoint == "endpoint_device_data":
@@ -394,7 +399,11 @@ class EnvoyData:
         elif content_type == "application/json" or path.endswith(".json"):
             self.data[endpoint] = response.json()
         else:
-            self.data[endpoint] = response.text
+            # The Envoy does not always label JSON as such.
+            try:
+                self.data[endpoint] = response.json()
+            except ValueError:
+                self.data[endpoint] = response.text
 
         if endpoint in ["endpoint_meters", "endpoint_meters_readings"]:
             # Rebuild the merged list from both raw responses, so each meter keeps
@@ -977,18 +986,22 @@ class EnvoyReader:
         installer_required=False,
         optional=False,
         critical=None,
+        try_without_installer=False,
     ):
         """Register an endpoint.
 
         :param critical: abort the update when the endpoint keeps failing,
             instead of only making its own values unavailable. By default
             this is the case for the endpoints that are not optional.
+        :param try_without_installer: also try an installer endpoint with
+            another account, and wait for a while when that is refused.
         """
         self.uri_registry[attr] = {
             "url": url,
             "cache_time": cache,
             "last_fetch": 0,
             "installer_required": installer_required,
+            "try_without_installer": try_without_installer,
             "optional": optional,
             "critical": not optional if critical is None else critical,
             "failures": 0,
@@ -1005,6 +1018,26 @@ class EnvoyReader:
         # Setting last_fetch to 0 ensures it will be fetched upon next run
         self.uri_registry[attr]["last_fetch"] = 0
         self.uri_registry[attr]["retry_at"] = 0
+
+    def endpoint_issue(self, endpoint):
+        """Tell why an endpoint gives no data, or None when it does."""
+        settings = self.uri_registry[endpoint]
+        response = getattr(self, endpoint)
+        no_installer = settings["installer_required"] and (
+            self.token_type != "installer" or self.disable_installer_account_use
+        )
+        if settings["optional"] and endpoint in self.disabled_endpoints:
+            return "disabled in the options"
+        if no_installer and not settings["try_without_installer"]:
+            return f"needs an installer account, this is: {self.token_type}"
+        if settings["failures"]:
+            return "no valid answer"
+        if response is None:
+            return "not requested"
+        if response.status_code != 200:
+            account = f" for account type {self.token_type}" if no_installer else ""
+            return f"HTTP {response.status_code}{account}"
+        return None
 
     @property
     def failing_endpoints(self):
@@ -1108,12 +1141,12 @@ class EnvoyReader:
         if self._shared_client:
             await self._shared_client.aclose()
 
-    async def _update_endpoint(self, attr, url, only_on_success=False):
+    async def _update_endpoint(self, attr, url, only_on_success=False, renew=True):
         """Update a property from an endpoint."""
         if url.startswith("https://"):
             formatted_url = url.format(self.host)
             response = await self._async_fetch_with_retry(
-                formatted_url, follow_redirects=False
+                formatted_url, renew=renew, follow_redirects=False
             )
             if not only_on_success or response.status_code == 200:
                 setattr(self, attr, response)
@@ -1121,15 +1154,18 @@ class EnvoyReader:
             data = FileData(url)
             setattr(self, attr, data)
 
-    async def _async_fetch_with_retry(self, url, **kwargs):
+    async def _async_fetch_with_retry(self, url, renew=True, **kwargs):
         """Fetch the url, retrying once on a 401 after refreshing auth.
+
+        :param renew: False when a 401 can also mean that the account is not
+            allowed to use the endpoint, which a new session does not change
 
         Timeouts are not retried here: the endpoint failure is counted per
         cycle and retried on the next update run instead.
         """
         _LOGGER.debug("HTTP GET Attempt #1: %s %s", url, self._auth_log_context())
         resp = await self._async_local_request("GET", url, **kwargs)
-        if resp.status_code == 401:
+        if resp.status_code == 401 and renew:
             _LOGGER.debug("Received 401 from Envoy; refreshing auth and retrying")
             await self._renew_session()
             _LOGGER.debug("HTTP GET Attempt #2: %s %s", url, self._auth_log_context())
@@ -1288,12 +1324,13 @@ class EnvoyReader:
         if self._is_enphase_token_expired(self._token):
             raise EnlightenError("Just received token already expired")
 
+        # A later token can be of another type than the previous one.
+        self.disable_installer_account_use = self.token_type != "installer"
         if self.token_type != "installer":
             _LOGGER.warning(
                 "Received token is of type %s, disabling installer account usage",
                 self.token_type,
             )
-            self.disable_installer_account_use = True
 
         if self._is_enphase_token_expired(self._token):
             raise EnlightenError("Just received token already expired")
@@ -1318,8 +1355,7 @@ class EnvoyReader:
             raise ManualTokenError("Supplied token has expired")
 
         self._token = self.manual_token
-        if self.token_type != "installer":
-            self.disable_installer_account_use = True
+        self.disable_installer_account_use = self.token_type != "installer"
         _LOGGER.debug("Using manually supplied token of type %s", self.token_type)
 
         if not await self._refresh_token_cookies(force=True):
@@ -1647,9 +1683,10 @@ class EnvoyReader:
                 )
                 continue
 
-            if endpoint_settings["installer_required"] and (
+            no_installer = endpoint_settings["installer_required"] and (
                 self.token_type != "installer" or self.disable_installer_account_use
-            ):
+            )
+            if no_installer and not endpoint_settings["try_without_installer"]:
                 _LOGGER.debug(
                     "Skipping installer endpoint %s (got token %s and "
                     "disabled installer use: %s)",
@@ -1674,6 +1711,7 @@ class EnvoyReader:
                     await self._update_endpoint(
                         attr=endpoint,
                         url=endpoint_settings["url"],
+                        **({"renew": False} if no_installer else {}),
                     )
                     self._store_endpoint_data(endpoint)
                 except (httpx.HTTPError, EnvoyError, ValueError, ExpatError) as err:
@@ -1723,6 +1761,12 @@ class EnvoyReader:
                     raise EnvoyError(f"Invalid answer from {endpoint}: {err}") from err
                 else:
                     endpoint_settings["failures"] = 0
+                    if no_installer and getattr(
+                        getattr(self, endpoint), "status_code", None
+                    ) in (401, 403):
+                        endpoint_settings["retry_at"] = (
+                            time.time() + REFUSED_RETRY_SECONDS
+                        )
                 _LOGGER.debug(
                     "FETCHING ENDPOINT %s TOOK %.4f seconds",
                     endpoint,

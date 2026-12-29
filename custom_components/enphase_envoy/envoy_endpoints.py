@@ -16,6 +16,7 @@ ENVOY_ENDPOINTS = {
         "url": "https://{}/ivp/ss/dpel",
         "cache": 0,
         "installer_required": True,
+        "try_without_installer": True,
         "optional": True,
     },
     # Production/consumption endpoints
@@ -47,6 +48,7 @@ ENVOY_ENDPOINTS = {
         "url": "https://{}/ivp/mod/603980032/mode/power",
         "cache": 0,
         "installer_required": True,
+        "try_without_installer": True,
         "optional": True,
     },
     "mod": {

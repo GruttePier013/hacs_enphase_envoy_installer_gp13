@@ -830,6 +830,87 @@ class TestProductionSwitch:
         assert "endpoint_pvlimit" not in r.data.required_endpoints
 
 
+class TestReadWithoutInstaller:
+    """Production and DPEL are also read with another account."""
+
+    ENDPOINT = "endpoint_production_power"
+
+    def _setup(self, status, token_type="owner", **kwargs):
+        r = make_reader(token_type=token_type)
+        r.data = EnvoyMeteredWithCT(r)
+        r.uri_registry[self.ENDPOINT].update(
+            url="https://{}/power",
+            installer_required=True,
+            try_without_installer=True,
+        )
+        r._renew_session = AsyncMock()
+        r._async_local_request = AsyncMock(
+            return_value=httpx.Response(
+                status, request=httpx.Request("GET", "https://envoy/power"), **kwargs
+            )
+        )
+        return r
+
+    @pytest.mark.asyncio
+    async def test_state_is_read_when_the_envoy_allows_it(self):
+        r = self._setup(200, json={"powerForcedOff": True})
+        await r.update_endpoints([self.ENDPOINT])
+        assert r.data.get("production_power") is False
+        assert r.production_power_is_assumed is False
+        assert r.endpoint_issue(self.ENDPOINT) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403])
+    async def test_refusal_does_not_renew_the_session(self, status):
+        r = self._setup(status)
+        await r.update_endpoints([self.ENDPOINT])
+        await r.update_endpoints([self.ENDPOINT])
+
+        # Not asked again for an hour, and never logged in again for it
+        assert r._async_local_request.await_count == 1
+        r._renew_session.assert_not_awaited()
+        assert (
+            r.endpoint_issue(self.ENDPOINT) == f"HTTP {status} for account type owner"
+        )
+
+        r.uri_registry[self.ENDPOINT]["retry_at"] -= 3601
+        await r.update_endpoints([self.ENDPOINT])
+        assert r._async_local_request.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_installer_renews_the_session_on_a_401(self):
+        r = self._setup(401, token_type="installer")
+        await r.update_endpoints([self.ENDPOINT])
+        r._renew_session.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_other_installer_endpoints_are_still_skipped(self):
+        r = self._setup(200, json={})
+        r.uri_registry[self.ENDPOINT]["try_without_installer"] = False
+        await r.update_endpoints([self.ENDPOINT])
+        r._async_local_request.assert_not_awaited()
+        assert "installer account" in r.endpoint_issue(self.ENDPOINT)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "content_type",
+        [
+            "application/json; charset=utf-8",
+            "Application/JSON",
+            "text/plain",
+            "text/html",
+        ],
+    )
+    async def test_json_with_another_content_type(self, content_type):
+        r = self._setup(
+            200,
+            content=b'{"powerForcedOff": true}',
+            headers={"content-type": content_type},
+        )
+        await r.update_endpoints([self.ENDPOINT])
+        assert r.data.get("production_power") is False
+
+
 class TestDpelNeverReported:
     """The DPEL controls work when the endpoint never reported anything."""
 

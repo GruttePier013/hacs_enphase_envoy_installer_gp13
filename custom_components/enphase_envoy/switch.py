@@ -114,6 +114,20 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def confirmation_attributes(reader, endpoint: str, is_assumed: bool) -> dict:
+    """Return attributes that tell if, and why not, a state is confirmed.
+
+    Used instead of an assumed state, for which Home Assistant shows two
+    buttons in place of a toggle.
+    """
+    if not is_assumed:
+        return {"confirmed": True}
+    return {
+        "confirmed": False,
+        "reason": reader.endpoint_issue(endpoint) or "no state in the answer",
+    }
+
+
 class EnvoySwitchEntity(EnvoyValueMixin, CoordinatorEntity, SwitchEntity):
     def __init__(
         self,
@@ -186,9 +200,18 @@ class EnvoyProductionSwitchEntity(EnvoySwitchEntity):
     """Switch to turn the production of all microinverters on or off."""
 
     @property
-    def assumed_state(self) -> bool:
-        """Return True when the Envoy does not confirm the state."""
-        return self.reader.production_power_is_assumed
+    def is_on(self) -> bool:
+        """Return the state; on, as the default of an Envoy, when unknown."""
+        return self.coordinator.data.get("production_power") is not False
+
+    @property
+    def extra_state_attributes(self):
+        """Tell if the Envoy confirms the state."""
+        return confirmation_attributes(
+            self.reader,
+            "endpoint_production_power",
+            self.reader.production_power_is_assumed,
+        )
 
     async def async_turn_on(self, **kwargs):
         """Turn the entity on."""
@@ -334,6 +357,18 @@ class EnvoyDpelSwitchEntity(EnvoyDpelEntityMixin, CoordinatorEntity, SwitchEntit
         self._device_serial_number = device_serial_number
         CoordinatorEntity.__init__(self, coordinator)
         self.reader = reader
+
+    @property
+    def assumed_state(self) -> bool:
+        """Return False, to be shown as a toggle."""
+        return False
+
+    @property
+    def extra_state_attributes(self):
+        """Tell if the Envoy confirms the state."""
+        return confirmation_attributes(
+            self.reader, "endpoint_dpel", self.reader.dpel_is_assumed
+        )
 
     @property
     def name(self):

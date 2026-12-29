@@ -116,7 +116,7 @@ iguration.
 |Envoy xxx Today's Energy Production L3|sensor.envoy_xxx_today_s_energy_production_l3|Wh|
 
 #### DPEL
-The DPEL switch, limit, mode and slew rate are available on every metered Envoy with a production CT, also when the Envoy never reported any DPEL settings. In that case they show the last settings that were sent, marked as [assumed state](https://www.home-assistant.io/blog/2016/02/12/classifying-the-internet-of-things/). As soon as the Envoy reports the settings, those are shown instead.
+The DPEL switch, limit, mode and slew rate are available on every metered Envoy with a production CT, also when the Envoy never reported any DPEL settings. In that case they show the last settings that were sent. The attributes `confirmed` and `reason` of the switch tell whether the Envoy reports the settings, and why not. As soon as the Envoy reports the settings, those are shown instead.
 
 Every change sends the complete set of DPEL settings to the Envoy, and raises an error when the Envoy does not accept it. The switch and the `enphase_envoy.enable_dpel` / `enphase_envoy.disable_dpel` actions do the same; the switch uses the current limit, mode and slew rate. The `DPEL Last Command` sensor shows when the Envoy last accepted a command, with the settings as attributes.
 
@@ -126,7 +126,7 @@ An automation that changes the limit often can be slowed down with the option "M
 > Until a limit and mode have been set, these are 0 W and `Production`: turning the switch on then stops the solar production. Set the limit and mode first.
 
 #### Production switch
-`switch.envoy_xxx_production` turns the production of all microinverters on or off. It always exists, and every change is sent to the Envoy. When the Envoy does not report the state, the switch shows the last known one as assumed state, or `unknown` when there is none yet. An installer token is needed to change it.
+`switch.envoy_xxx_production` turns the production of all microinverters on or off. It always exists, and every change is sent to the Envoy. The attribute `confirmed` tells whether the Envoy reports the state. When it does not, the switch shows the last known state (on when there is none yet) and the attribute `reason` tells why. The state is also requested without an installer token; if the Envoy refuses that, it is tried again every hour.
 
 #### Realtime interval
 ² Only with realtime updates enabled. These sensors tell whether the Envoy keeps up with the option "Minimum time between realtime updates". They cover the last five minutes and are refreshed with every poll.
