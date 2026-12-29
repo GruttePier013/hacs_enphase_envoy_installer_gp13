@@ -195,6 +195,17 @@ An endpoint of the Envoy that fails three updates in a row makes its own entitie
 
 ¹ Optional. Enable via integration configuration.
 
+## Options
+
+Choose *Configure* at the integration. The options are grouped in a menu, and every item is saved on its own. The menu also shows the account type of the token.
+
+|Menu|Options|
+|----|-------|
+|⏱️ Updates|Polling interval, realtime updates and the minimum time between them|
+|⚡ DPEL|Minimum time between DPEL commands|
+|📊 Sensors and values|Extra electrical measurements, signal strength of the inverters, small negative production as 0, correction of the lifetime production|
+|🔌 Connection and problem solving|Maximum time for one update, keep connections open, alternative source for device data, data that is not requested|
+
 ## Installation
 
 ℹ️ This integration replaces the Home Assistant built-in Enphase integration. Please remove any current Enphase configuration before installing this one. (You won't lose sensor history/statistics if you make sure the sensor names are matching.)

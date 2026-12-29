@@ -44,40 +44,97 @@
         "enlighten": "Enlighten",
         "manual": "Manual token"
       }
+    },
+    "disabled_endpoints": {
+      "options": {
+        "endpoint_peb_newscan": "Reporting interval of the inverters (peb_newscan)",
+        "endpoint_dpel": "State of the DPEL switch, limit, mode and slew rate (dpel)",
+        "endpoint_production_json": "Consumption, grid power and totals (production_json)",
+        "endpoint_production_power": "State of the production switch (production_power)",
+        "endpoint_mod": "Switches per inverter (mod)",
+        "endpoint_pvlimit": "PV limit and its switch (pvlimit)",
+        "endpoint_ensemble_inventory": "Batteries, and state of the grid relay (ensemble_inventory)",
+        "endpoint_ensemble_secctrl": "Total charge and capacity of the batteries (ensemble_secctrl)",
+        "endpoint_ensemble_power": "Power of the batteries (ensemble_power)",
+        "endpoint_device_data": "Voltage, current and temperature per inverter (device_data)",
+        "endpoint_devstatus": "Alternative source for the data per inverter (devstatus)",
+        "endpoint_meters_readings": "Meter readings of the CTs (meters_readings)",
+        "endpoint_installer_agf": "Grid profile (installer_agf)",
+        "endpoint_admin_tariff": "Settings of the battery storage (admin_tariff)"
+      }
     }
   },
   "options": {
     "step": {
-      "user": {
+      "init": {
         "title": "Envoy options",
-        "data": {
-          "time_between_update": "Minimum time between entity updates [s]",
-          "getdata_timeout": "Timeout value for fetching data from envoy [s]",
-          "enable_pcu_comm_check": "Enable powerline communication level sensors (slow)",
-          "devstatus_device_data": "Use alternative endpoint 'devstatus' (installer account only) for device sensors",
-          "lifetime_production_correction": "Correction of lifetime production value (Wh)",
-          "disabled_endpoints": "[Advanced] Disabled Envoy endpoints",
-          "reuse_connections": "Keep connections to the Envoy open during an update"
+        "description": "Account type of the token: **{token_type}**. Switching the production and DPEL needs `installer`; with `owner` the Envoy only allows reading. Change the account with *Reconfigure* in the menu of the integration.",
+        "menu_options": {
+          "updates": "⏱️ Updates",
+          "dpel": "⚡ DPEL",
+          "values": "📊 Sensors and values",
+          "connection": "🔌 Connection and problem solving"
         },
-        "sections": {
-          "metered_options": {
-            "name": "Envoy Metered (with CT) only",
-            "data": {
-              "enable_realtime_updates": "Enable realtime updates",
-              "disable_negative_production": "Disable negative production values",
-              "realtime_update_throttle": "Minimum time between realtime entity updates [s]",
-              "enable_additional_metrics": "[Metered only] Enable additional metrics like total amps, frequency, apparent and reactive power and power factor.",
-              "dpel_min_interval": "Minimum time between DPEL commands [s]"
-            },
-            "data_description": {
-              "realtime_update_throttle": "Only applies to realtime updates (to preventing any overload on the system)",
-              "dpel_min_interval": "0 sends every change right away. Otherwise changes that follow sooner are combined, and the last one is always sent. Turning DPEL on or off is never delayed."
-            }
-          }
+        "menu_option_descriptions": {
+          "updates": "How often the values change in Home Assistant",
+          "dpel": "How fast changes of the limit are sent",
+          "values": "Extra sensors and corrections",
+          "connection": "Timeouts, and data that should not be requested"
+        }
+      },
+      "updates": {
+        "title": "⏱️ Updates",
+        "description": "Realtime updates need an Envoy Metered with current transformers (CT).",
+        "data": {
+          "time_between_update": "Polling interval",
+          "enable_realtime_updates": "Realtime updates",
+          "realtime_update_throttle": "Minimum time between realtime updates"
         },
         "data_description": {
-          "time_between_update": "This interval only applies to the polling interval (not on the live updates)",
-          "reuse_connections": "Less work for the Envoy. Turn this off when updates fail with connection errors."
+          "time_between_update": "How often all values are requested. Lower gives newer values, but more work for the Envoy. 60 seconds is fine when realtime updates are on.",
+          "enable_realtime_updates": "On: production, consumption and grid power change every few seconds, without extra polling. Also adds two sensors that tell whether the Envoy keeps up. Off: these only change with every poll.",
+          "realtime_update_throttle": "Lower reacts faster, but makes the database grow faster. 1 or 2 seconds is suited for automations that control something, 10 seconds for just watching. 0 uses every message of the Envoy."
+        }
+      },
+      "dpel": {
+        "title": "⚡ DPEL",
+        "description": "DPEL limits the production or the export. It needs an Envoy Metered with a production CT, and an installer account.",
+        "data": {
+          "dpel_min_interval": "Minimum time between DPEL commands"
+        },
+        "data_description": {
+          "dpel_min_interval": "0 sends every change right away. With for example 10 seconds, changes that follow sooner are combined and the last one is always sent: fewer commands for the Envoy, but a slower reaction. Turning DPEL on or off is never delayed."
+        }
+      },
+      "values": {
+        "title": "📊 Sensors and values",
+        "data": {
+          "enable_additional_metrics": "Extra electrical measurements",
+          "enable_pcu_comm_check": "Signal strength of the inverters",
+          "disable_negative_production": "Show a small negative production as 0",
+          "lifetime_production_correction": "Correction of the lifetime production"
+        },
+        "data_description": {
+          "enable_additional_metrics": "Adds sensors for the current, frequency, power factor, and apparent and reactive power. Only for an Envoy Metered with CT.",
+          "enable_pcu_comm_check": "Adds a sensor with the powerline signal per device. Handy to find a bad connection. It is requested once an hour, and that update takes a lot longer. Needs an installer account.",
+          "disable_negative_production": "At night, the equipment uses a few watts, which shows as negative production. On: down to -15 W is shown as 0 W. A larger negative value stays visible, as that points to a CT that is mounted the wrong way around.",
+          "lifetime_production_correction": "Is added to the lifetime production, for example the total of a replaced Envoy. A negative number is subtracted. The energy dashboard sees a change of this value as production, so set it once. Has no effect with a production CT."
+        }
+      },
+      "connection": {
+        "title": "🔌 Connection and problem solving",
+        "description": "The defaults are right for most installations. Only change these when something does not work.",
+        "data": {
+          "getdata_timeout": "Maximum time for one update",
+          "reuse_connections": "Keep connections open during an update",
+          "devstatus_device_data": "Use the alternative source for device data",
+          "disabled_endpoints": "Do not request this data"
+        },
+        "data_description": {
+          "getdata_timeout": "If an update takes longer, it fails and all entities become unavailable until the next one. Raise this when that happens regularly.",
+          "reuse_connections": "On: less work for the Envoy and faster updates. Turn it off when the log shows connection errors.",
+          "devstatus_device_data": "Reads the voltage, current and temperature of the inverters from 'devstatus' instead of 'device_data'. Try this when those sensors are missing. Needs an installer account.",
+          "disabled_endpoints": "Checked means: is not requested any more, and the entities that depend on it stay without a value. Leave everything unchecked, unless a part causes errors or delays."
         }
       }
     }

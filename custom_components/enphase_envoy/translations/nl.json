@@ -44,40 +44,97 @@
         "enlighten": "Enlighten",
         "manual": "Handmatig token"
       }
+    },
+    "disabled_endpoints": {
+      "options": {
+        "endpoint_peb_newscan": "Rapportage-interval van de omvormers (peb_newscan)",
+        "endpoint_dpel": "Stand van DPEL: schakelaar, limiet, modus en slew rate (dpel)",
+        "endpoint_production_json": "Verbruik, netvermogen en totalen (production_json)",
+        "endpoint_production_power": "Stand van de productieschakelaar (production_power)",
+        "endpoint_mod": "Schakelaars per omvormer (mod)",
+        "endpoint_pvlimit": "PV-limiet en de schakelaar daarvan (pvlimit)",
+        "endpoint_ensemble_inventory": "Batterijen, en stand van het netrelais (ensemble_inventory)",
+        "endpoint_ensemble_secctrl": "Totale lading en capaciteit van de batterijen (ensemble_secctrl)",
+        "endpoint_ensemble_power": "Vermogen van de batterijen (ensemble_power)",
+        "endpoint_device_data": "Spanning, stroom en temperatuur per omvormer (device_data)",
+        "endpoint_devstatus": "Alternatieve bron voor de gegevens per omvormer (devstatus)",
+        "endpoint_meters_readings": "Meterstanden van de CT's (meters_readings)",
+        "endpoint_installer_agf": "Netprofiel (installer_agf)",
+        "endpoint_admin_tariff": "Instellingen van de batterijopslag (admin_tariff)"
+      }
     }
   },
   "options": {
     "step": {
-      "user": {
+      "init": {
         "title": "Envoy opties",
-        "data": {
-          "time_between_update": "Minimum tijd tussen entity updates [s]",
-          "getdata_timeout": "Maximum tijd voor het ophalen van data vanaf envoy [s]",
-          "enable_pcu_comm_check": "Powerline communication level sensors inschakelen (langzaam)",
-          "devstatus_device_data": "Gebruik alternatief endpoint 'devstatus' (alleen installer account) voor apparaat sensoren",
-          "lifetime_production_correction": "Correctie van lifetime production waarde (Wh)",
-          "disabled_endpoints": "[Geavanceerd] Uitgeschakelde Envoy endpoints",
-          "reuse_connections": "Houd verbindingen met de Envoy open tijdens een update"
+        "description": "Accounttype van het token: **{token_type}**. Voor het schakelen van productie en DPEL is `installer` nodig; met `owner` laat de Envoy alleen uitlezen toe. Wijzig het account via *Opnieuw configureren* in het menu van de integratie.",
+        "menu_options": {
+          "updates": "⏱️ Bijwerken",
+          "dpel": "⚡ DPEL",
+          "values": "📊 Sensoren en waarden",
+          "connection": "🔌 Verbinding en problemen oplossen"
         },
-        "sections": {
-          "metered_options": {
-            "name": "Envoy Metered (with CT) only",
-            "data": {
-              "enable_realtime_updates": "Gebruik real-time updates",
-              "disable_negative_production": "Voorkom negatieve productie waardes",
-              "realtime_update_throttle": "Minimale tijd tussen real-time updates [s]",
-              "enable_additional_metrics": "Extra metrics inschakelen, zoals total amps, frequency, apparent and reactive power en power factor.",
-              "dpel_min_interval": "Minimale tijd tussen DPEL opdrachten [s]"
-            },
-            "data_description": {
-              "realtime_update_throttle": "Dit interval is van toepassing op real-time updates (om eventuele overload met updates te voorkomen)",
-              "dpel_min_interval": "0 verstuurt elke wijziging direct. Anders worden wijzigingen die eerder volgen samengevoegd, en wordt de laatste altijd verstuurd. DPEL aan- of uitzetten wordt nooit uitgesteld."
-            }
-          }
+        "menu_option_descriptions": {
+          "updates": "Hoe vaak de waarden in Home Assistant veranderen",
+          "dpel": "Hoe snel wijzigingen van de limiet verstuurd worden",
+          "values": "Extra sensoren en correcties",
+          "connection": "Time-outs, en gegevens die niet opgehaald moeten worden"
+        }
+      },
+      "updates": {
+        "title": "⏱️ Bijwerken",
+        "description": "Realtime updates werken alleen met een Envoy Metered met stroomtrafo's (CT).",
+        "data": {
+          "time_between_update": "Interval voor ophalen",
+          "enable_realtime_updates": "Realtime updates",
+          "realtime_update_throttle": "Minimale tijd tussen realtime updates"
         },
         "data_description": {
-          "time_between_update": "Dit interval is alleen van toepassing voor het pollen van URLs",
-          "reuse_connections": "Minder werk voor de Envoy. Zet dit uit als updates mislukken met verbindingsfouten."
+          "time_between_update": "Hoe vaak alle waarden worden opgehaald. Lager geeft nieuwere waarden, maar meer werk voor de Envoy. 60 seconden is prima als realtime updates aan staan.",
+          "enable_realtime_updates": "Aan: productie, verbruik en netvermogen veranderen elke paar seconden, zonder vaker op te halen. Geeft ook twee sensoren die laten zien of de Envoy het bijhoudt. Uit: deze waarden veranderen alleen bij elke keer ophalen.",
+          "realtime_update_throttle": "Lager reageert sneller, maar laat de database sneller groeien. 1 of 2 seconden is geschikt voor automatiseringen die iets regelen, 10 seconden om alleen te kijken. 0 gebruikt elk bericht van de Envoy."
+        }
+      },
+      "dpel": {
+        "title": "⚡ DPEL",
+        "description": "DPEL begrenst de productie of de teruglevering. Dit werkt alleen met een Envoy Metered met een productie-CT, en een installateursaccount.",
+        "data": {
+          "dpel_min_interval": "Minimale tijd tussen DPEL-opdrachten"
+        },
+        "data_description": {
+          "dpel_min_interval": "0 verstuurt elke wijziging direct. Met bijvoorbeeld 10 seconden worden wijzigingen die eerder volgen samengevoegd, en wordt de laatste altijd verstuurd: minder opdrachten voor de Envoy, maar een tragere reactie. DPEL aan- of uitzetten wordt nooit uitgesteld."
+        }
+      },
+      "values": {
+        "title": "📊 Sensoren en waarden",
+        "data": {
+          "enable_additional_metrics": "Extra elektrische metingen",
+          "enable_pcu_comm_check": "Signaalsterkte van de omvormers",
+          "disable_negative_production": "Toon een kleine negatieve productie als 0",
+          "lifetime_production_correction": "Correctie van de totale productie"
+        },
+        "data_description": {
+          "enable_additional_metrics": "Geeft extra sensoren voor stroom, frequentie, arbeidsfactor, schijnbaar vermogen en blindvermogen. Alleen voor een Envoy Metered met CT.",
+          "enable_pcu_comm_check": "Geeft per apparaat een sensor met het powerline-signaal. Handig om een slechte verbinding te vinden. Het wordt één keer per uur opgehaald, en die update duurt een stuk langer. Hiervoor is een installateursaccount nodig.",
+          "disable_negative_production": "'s Nachts verbruikt de apparatuur een paar watt, en dat is te zien als negatieve productie. Aan: tot -15 W wordt getoond als 0 W. Een grotere negatieve waarde blijft zichtbaar, want die wijst op een CT die verkeerd om zit.",
+          "lifetime_production_correction": "Wordt opgeteld bij de totale productie, bijvoorbeeld de stand van een vervangen Envoy. Een negatief getal wordt afgetrokken. Het energiedashboard ziet een wijziging hiervan als productie, dus stel dit één keer in. Heeft geen effect met een productie-CT."
+        }
+      },
+      "connection": {
+        "title": "🔌 Verbinding en problemen oplossen",
+        "description": "De standaardwaarden zijn goed voor de meeste installaties. Wijzig dit alleen als iets niet werkt.",
+        "data": {
+          "getdata_timeout": "Maximale tijd voor één update",
+          "reuse_connections": "Houd verbindingen open tijdens een update",
+          "devstatus_device_data": "Gebruik de alternatieve bron voor apparaatgegevens",
+          "disabled_endpoints": "Haal deze gegevens niet op"
+        },
+        "data_description": {
+          "getdata_timeout": "Duurt een update langer, dan mislukt hij en zijn alle entiteiten onbeschikbaar tot de volgende. Verhoog dit als dat regelmatig gebeurt.",
+          "reuse_connections": "Aan: minder werk voor de Envoy en snellere updates. Zet dit uit als het logboek verbindingsfouten toont.",
+          "devstatus_device_data": "Leest spanning, stroom en temperatuur van de omvormers uit 'devstatus' in plaats van 'device_data'. Probeer dit als die sensoren ontbreken. Hiervoor is een installateursaccount nodig.",
+          "disabled_endpoints": "Aangevinkt betekent: wordt niet meer opgehaald, en de entiteiten die ervan afhangen blijven zonder waarde. Laat alles uit staan, tenzij een onderdeel fouten of vertraging geeft."
         }
       }
     }
