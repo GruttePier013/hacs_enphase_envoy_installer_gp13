@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlowWithReload
+from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -86,62 +86,81 @@ OPTIONS: dict[str, dict[str, tuple[Any, Any]]] = {
 }
 
 
-class EnvoyOptionsFlowHandler(OptionsFlowWithReload):
-    """Menu with the options; every item is saved on its own."""
+class EnvoyOptionsFlowHandler(OptionsFlow):
+    """Menu with the options; every item is saved on its own.
+
+    Saving an item returns to the menu, so the flow only ends when the user
+    closes it. The integration is therefore reloaded here, after every change.
+    """
+
+    _token_type: str | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show the menu."""
         data = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {})
-        reader = data.get(READER)
+        # Remembered, as there is no reader during the reload after a change.
+        if reader := data.get(READER):
+            self._token_type = reader.token_type
         return self.async_show_menu(
             step_id="init",
             menu_options=list(OPTIONS),
-            description_placeholders={
-                "token_type": (reader and reader.token_type) or "?"
-            },
+            description_placeholders={"token_type": self._token_type or "?"},
         )
 
     async def async_step_updates(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Options for how often the values are updated."""
-        return self._show_or_save("updates", user_input)
+        return await self._show_or_save("updates", user_input)
 
     async def async_step_dpel(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Options for DPEL."""
-        return self._show_or_save("dpel", user_input)
+        return await self._show_or_save("dpel", user_input)
 
     async def async_step_values(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Options for extra sensors and corrections."""
-        return self._show_or_save("values", user_input)
+        return await self._show_or_save("values", user_input)
 
     async def async_step_connection(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Options for the connection and for solving problems."""
-        return self._show_or_save("connection", user_input)
+        return await self._show_or_save("connection", user_input)
 
-    def _show_or_save(
+    async def _show_or_save(
         self, step_id: str, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
-        """Show the options of a menu item, or save them."""
-        if user_input is not None:
-            # Keep the options of the other menu items.
-            return self.async_create_entry(
-                data={**self.config_entry.options, **user_input}
-            )
+        """Show the options of a menu item, or save them and show the menu."""
+        entry = self.config_entry
+        current = {
+            key: entry.options.get(key, default)
+            for key, (default, _) in OPTIONS[step_id].items()
+        }
+        if "disabled_endpoints" in current:
+            current["disabled_endpoints"] = [
+                item
+                for item in current["disabled_endpoints"]
+                if item in OPTIONAL_ENDPOINTS
+            ]
 
-        schema = {}
-        for key, (default, validator) in OPTIONS[step_id].items():
-            value = self.config_entry.options.get(key, default)
-            if key == "disabled_endpoints":
-                value = [item for item in value if item in OPTIONAL_ENDPOINTS]
-            # Required, so an emptied list is also sent back and saved.
-            schema[vol.Required(key, default=value)] = validator
+        if user_input is not None:
+            if user_input != current:
+                # Keep the options of the other menu items.
+                self.hass.config_entries.async_update_entry(
+                    entry, options={**entry.options, **user_input}
+                )
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            return await self.async_step_init()
+
+        # Required, so an emptied list is also sent back and saved.
+        schema = {
+            vol.Required(key, default=current[key]): validator
+            for key, (_, validator) in OPTIONS[step_id].items()
+        }
         return self.async_show_form(step_id=step_id, data_schema=vol.Schema(schema))

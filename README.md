@@ -114,6 +114,7 @@ iguration.
 |Envoy xxx Today's Energy Production L1|sensor.envoy_xxx_today_s_energy_production_l1|Wh|
 |Envoy xxx Today's Energy Production L2|sensor.envoy_xxx_today_s_energy_production_l2|Wh|
 |Envoy xxx Today's Energy Production L3|sensor.envoy_xxx_today_s_energy_production_l3|Wh|
+|Envoy xxx Token Expires|sensor.envoy_xxx_token_expires||
 
 #### DPEL
 The DPEL switch (see [Account type](#account-type)), limit, mode and slew rate are available on every metered Envoy with a production CT, also when the Envoy never reported any DPEL settings. In that case they show the last settings that were sent. As soon as the Envoy reports the settings, those are shown instead.
@@ -129,6 +130,8 @@ An automation that changes the limit often can be slowed down with the option "M
 The Envoy only lets an installer or DIY account switch the production and DPEL. The switches for this, also the ones per inverter, are therefore unavailable while the sensor `Token Type` shows `owner`, and available when it shows `installer`. The other DPEL entities stay available, to show the settings that the Envoy reports. An action on an unavailable switch is not sent.
 
 Choose *Reconfigure* at the integration to use another account.
+
+An installer token is valid for 12 hours and an owner token for a year. The sensor `Token Expires` shows until when the current token is valid, with the time it was made (`issued_at`), its validity in hours (`valid_hours`) and whether the integration renews it (`renewed_automatically`) as attributes. A token is renewed five minutes before it expires, except one that you entered yourself.
 
 #### Confirmed or not
 Every entity has the attribute `confirmed`. It is `true` when the state comes from the last answer of the Envoy. It is `false` when the state is older, was sent but not reported back, or is a default; `unconfirmed_reason` then tells why. An automation can use it to act on real values only:
@@ -202,7 +205,7 @@ An endpoint of the Envoy that fails three updates in a row makes its own entitie
 
 ## Options
 
-Choose *Configure* at the integration. The options are grouped in a menu, and every item is saved on its own. The menu also shows the account type of the token.
+Choose *Configure* at the integration. The options are grouped in a menu, and every item is saved on its own. *Save and go back* returns to the menu; close the window when you are done. The menu also shows the account type of the token.
 
 |Menu|Options|
 |----|-------|
